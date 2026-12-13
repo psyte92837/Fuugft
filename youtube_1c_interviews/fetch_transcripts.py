@@ -10,7 +10,7 @@ src = sys.argv[1] if len(sys.argv) > 1 else 'videos.csv'
 rows = list(csv.DictReader(open(src, encoding='utf-8')))
 os.makedirs('subs', exist_ok=True)
 opts = {'skip_download': True, 'writesubtitles': True, 'writeautomaticsub': True, 'subtitleslangs': ['ru', 'ru-orig'],
-        'subtitlesformat': 'json3', 'outtmpl': 'subs/%(id)s.%(ext)s', 'quiet': True, 'ignoreerrors': True}
+        'subtitlesformat': 'json3', 'outtmpl': 'subs/%(id)s.%(ext)s', 'quiet': True, 'ignoreerrors': True, 'extractor_args': {'youtube': {'lang': ['ru']}}}
 def text_of(path):
     ev = json.load(open(path, encoding='utf-8')).get('events', [])
     out, last = [], -60000
@@ -27,10 +27,11 @@ with yt_dlp.YoutubeDL(opts) as y:
         meta_path = f"subs/{r['id']}.meta.json"
         if not os.path.exists(meta_path):
             info = y.extract_info(r['url'], download=True)
-            json.dump({'upload_date': (info or {}).get('upload_date'), 'ok': bool(info)}, open(meta_path, 'w'))
+            json.dump({'upload_date': (info or {}).get('upload_date'), 'title': (info or {}).get('title'), 'ok': bool(info)}, open(meta_path, 'w'), ensure_ascii=False)
             time.sleep(random.uniform(3, 7))
         m = json.load(open(meta_path))
         if m.get('upload_date'): r['date'] = f"{m['upload_date'][:4]}-{m['upload_date'][4:6]}-{m['upload_date'][6:]}"
+        if m.get('title'): r['title'] = m['title']
         subs = sorted(glob.glob(f"subs/{r['id']}.ru*.json3"))
         r['transcript'] = text_of(subs[0]) if subs else ''
         print(f"{i}/{len(rows)} {'OK ' if r['transcript'] else 'нет субтитров'} {r['title'][:60]}", flush=True)

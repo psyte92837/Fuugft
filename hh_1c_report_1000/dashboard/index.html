@@ -1,0 +1,269 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="freeform">
+<style>
+.r1c { font-family: var(--font-anthropic-sans); color: var(--color-fg); }
+.r1c h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0 0 var(--cds-gap-sm); }
+.r1c h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: var(--cds-gap-xl) 0 var(--cds-gap-xs); }
+.r1c .lead { font-size: var(--cds-font-size-body); max-width: 72ch; line-height: 1.5; margin: 0 0 var(--cds-gap-lg); }
+.r1c .sub { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: 0 0 var(--cds-gap-md); max-width: 80ch; line-height: 1.45; }
+.r1c .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--cds-gap-md); }
+.r1c .card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); position: relative; min-width: 0; }
+.r1c .kpi .lbl { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+.r1c .kpi .val { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; margin-top: var(--cds-gap-xs); white-space: nowrap; }
+.r1c .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--cds-gap-md); }
+.r1c .card h3 { font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-sm); }
+.r1c .bars { min-height: 120px; position: relative; }
+.r1c .brow { display: grid; grid-template-columns: minmax(110px, 40%) 1fr auto; align-items: center; gap: var(--cds-gap-sm); padding: 3px 0; font-size: var(--cds-font-size-caption); cursor: default; }
+.r1c .brow .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.r1c .brow .track { position: relative; height: 14px; }
+.r1c .brow .fill { position: absolute; left: 0; top: 0; height: 14px; border-radius: 0 4px 4px 0; }
+.r1c .brow .iqr { position: absolute; top: 6px; height: 2px; background: var(--cds-chart-reference); }
+.r1c .brow .dot { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; }
+.r1c .brow .v { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; min-width: 4.5em; }
+.r1c .brow .v .muted { color: var(--color-fg-muted); }
+.r1c .brow:hover .nm { text-decoration: underline; }
+.r1c .tip { position: absolute; pointer-events: none; z-index: 5; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-sm); font-size: var(--cds-font-size-caption); max-width: 260px; line-height: 1.4; }
+.r1c .tip .t2 { color: var(--cds-text-secondary); }
+.r1c .tblwrap { overflow-x: auto; }
+.r1c table { border-collapse: collapse; width: 100%; font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+.r1c th, .r1c td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--color-border-line); }
+.r1c th { color: var(--color-fg-muted); font-weight: var(--cds-font-weight-medium); }
+.r1c td.num, .r1c th.num { text-align: right; }
+.r1c .pos { color: var(--color-ok); }
+.r1c .neg { color: var(--color-bad); }
+.r1c .err { color: var(--color-bad); font-size: var(--cds-font-size-caption); }
+.r1c details { margin-top: var(--cds-gap-xl); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); line-height: 1.5; }
+.r1c details summary { cursor: pointer; color: var(--color-fg); }
+</style>
+
+<div class="r1c" data-read lang="ru">
+  <h1 id="title">Рынок 1С-разработчиков на hh.ru</h1>
+  <p class="lead" id="takeaway">В выборке <b data-draw="kpi" data-item="Вакансий" data-f="n" data-source="stats" data-field="n">—</b> активных вакансий «Программист / Разработчик 1С» за последние 30 дней. Медианная зарплата — <b data-draw="kpi" data-item="Зарплата, все" data-f="median" data-source="stats" data-field="median">—</b> ₽ на руки. Чаще всего ищут опыт <b data-draw="topitem" data-section="Опыт">—</b>, а из конфигураций — <b data-draw="topitem" data-section="Конфигурации 1С">—</b>.</p>
+
+  <div class="kpis" id="kpis">
+    <div class="card kpi" id="kpi-n" data-embeddable><div class="lbl">Вакансий в выборке</div><div class="val" data-draw="kpi" data-item="Вакансий" data-f="n" data-source="stats" data-field="n">—</div></div>
+    <div class="card kpi" id="kpi-emp" data-embeddable><div class="lbl">Работодателей</div><div class="val" data-draw="kpi" data-item="Работодателей" data-f="n" data-source="stats" data-field="n">—</div></div>
+    <div class="card kpi" id="kpi-sal" data-embeddable><div class="lbl">Медиана з/п, ₽ на руки</div><div class="val" data-draw="kpi" data-item="Зарплата, все" data-f="median" data-source="stats" data-field="median">—</div></div>
+    <div class="card kpi" id="kpi-salshare" data-embeddable><div class="lbl">Указали зарплату</div><div class="val"><span data-draw="kpi" data-item="Зарплата указана" data-f="pct" data-source="stats" data-field="pct">—</span>%</div></div>
+    <div class="card kpi" id="kpi-resp" data-embeddable><div class="lbl">Медиана откликов на вакансию</div><div class="val" data-draw="kpi" data-item="Отклики на вакансию" data-f="median" data-source="stats" data-field="median">—</div></div>
+    <div class="card kpi" id="kpi-accr" data-embeddable><div class="lbl">Работодатель с IT-аккредитацией</div><div class="val"><span data-draw="kpi" data-item="IT-аккредитация" data-f="pct" data-source="stats" data-field="pct">—</span>%</div></div>
+  </div>
+
+  <h2 id="h-salary">Зарплата: что на неё влияет</h2>
+  <p class="sub">Точка — медиана, линия — половина вакансий между 25-м и 75-м перцентилем. Суммы «до вычета» пересчитаны в «на руки» (×0,87), для вилки взята середина. Справа — сколько вакансий указали зарплату.</p>
+  <div class="grid2">
+    <div class="card" id="sal-exp" data-embeddable><h3>По требуемому опыту</h3><div class="bars" data-draw="salbars" data-section="Опыт" data-source="stats"></div></div>
+    <div class="card" id="sal-grade" data-embeddable><h3>По грейду в названии вакансии</h3><div class="bars" data-draw="salbars" data-section="Грейд" data-source="stats"></div></div>
+    <div class="card" id="sal-region" data-embeddable><h3>По региону</h3><div class="bars" data-draw="salbars" data-section="Регион" data-source="stats"></div></div>
+    <div class="card" id="sal-format" data-embeddable><h3>По формату работы</h3><div class="bars" data-draw="salbars" data-section="Формат" data-source="stats"></div></div>
+    <div class="card" id="sal-expreg" data-embeddable><h3>Опыт × регион (медиана)</h3><div class="bars" data-draw="salbars" data-section="Зарплата: опыт × регион" data-source="stats"></div></div>
+    <div class="card" id="sal-accr" data-embeddable><h3>IT-аккредитация работодателя</h3><div class="bars" data-draw="salbars" data-section="Аккредитация" data-source="stats"></div></div>
+  </div>
+
+  <h2 id="h-premium">Какие навыки связаны с более высокой зарплатой</h2>
+  <p class="sub">Только вакансии с опытом 3–6 лет: так сравнение не искажается разницей между джунами и сеньорами. «Надбавка» — на сколько медиана вакансий с упоминанием навыка выше или ниже медианы без него. Показаны пункты, где с каждой стороны есть хотя бы 12 вакансий с зарплатой. Это связь, а не причина.</p>
+  <div class="card" id="premium" data-embeddable>
+    <div class="tblwrap">
+      <table data-source="stats" data-row-key="section,item">
+        <thead><tr><th data-field="item">Навык / требование</th><th data-field="section">Группа</th><th class="num" data-field="pct">Доля вакансий, %</th><th class="num" data-field="median">Медиана с навыком, ₽</th><th class="num" data-field="premium_36">Надбавка (3–6 лет), %</th></tr></thead>
+        <tbody data-draw="premium"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <h2 id="h-tasks">Задачи и требования</h2>
+  <p class="sub">Доля вакансий, где пункт упомянут в названии, описании или ключевых навыках. Определено поиском по ключевым словам (шаблоны — в источнике). Одна вакансия может попасть в несколько пунктов. Наведите на строку, чтобы увидеть медиану зарплаты.</p>
+  <div class="grid2">
+    <div class="card" id="c-tasks" data-embeddable><h3>Типовые задачи</h3><div class="bars" data-draw="pctbars" data-section="Задачи" data-source="stats"></div></div>
+    <div class="card" id="c-conf" data-embeddable><h3>Конфигурации 1С</h3><div class="bars" data-draw="pctbars" data-section="Конфигурации 1С" data-source="stats"></div></div>
+    <div class="card" id="c-platform" data-embeddable><h3>Навыки платформы 1С</h3><div class="bars" data-draw="pctbars" data-section="Навыки платформы 1С" data-source="stats"></div></div>
+    <div class="card" id="c-tools" data-embeddable><h3>Инструменты и DevOps 1С</h3><div class="bars" data-draw="pctbars" data-section="Инструменты и DevOps 1С" data-source="stats"></div></div>
+    <div class="card" id="c-stack" data-embeddable><h3>Стек и предметные области вне 1С</h3><div class="bars" data-draw="pctbars" data-section="Внешний стек" data-source="stats"></div></div>
+    <div class="card" id="c-cert" data-embeddable><h3>Сертификаты и образование</h3><div class="bars" data-draw="pctbars" data-section="Сертификации" data-source="stats"></div></div>
+    <div class="card" id="c-soft" data-embeddable><h3>Soft skills</h3><div class="bars" data-draw="pctbars" data-section="Soft skills" data-source="stats"></div></div>
+    <div class="card" id="c-pairs" data-embeddable><h3>Частые связки конфигураций</h3><div class="bars" data-draw="pctbars" data-section="Связки конфигураций" data-source="stats"></div></div>
+    <div class="card" id="c-keyskills" data-embeddable><h3>Топ «Ключевых навыков» (поле hh.ru)</h3><div class="bars" data-draw="pctbars" data-section="Ключевые навыки (поле hh.ru)" data-source="stats"></div></div>
+  </div>
+
+  <h2 id="h-terms">Условия работы</h2>
+  <div class="grid2">
+    <div class="card" id="c-format" data-embeddable><h3>Формат работы</h3><div class="bars" data-draw="pctbars" data-section="Формат" data-source="stats"></div></div>
+    <div class="card" id="c-exp" data-embeddable><h3>Требуемый опыт</h3><div class="bars" data-draw="pctbars" data-section="Опыт" data-source="stats"></div></div>
+    <div class="card" id="c-contract" data-embeddable><h3>Тип договора (поле hh.ru)</h3><div class="bars" data-draw="pctbars" data-section="Договор" data-source="stats"></div></div>
+    <div class="card" id="c-employment" data-embeddable><h3>Занятость</h3><div class="bars" data-draw="pctbars" data-section="Занятость" data-source="stats"></div></div>
+    <div class="card" id="c-benefits" data-embeddable><h3>Что обещают в описании</h3><div class="bars" data-draw="pctbars" data-section="Условия и бонусы" data-source="stats"></div></div>
+    <div class="card" id="c-grade" data-embeddable><h3>Грейд в названии</h3><div class="bars" data-draw="pctbars" data-section="Грейд" data-source="stats"></div></div>
+  </div>
+
+  <h2 id="h-competition">Конкуренция за вакансии</h2>
+  <p class="sub">Медиана числа откликов на вакансию (счётчик hh.ru на момент сбора). Чем больше откликов, тем выше конкуренция среди соискателей.</p>
+  <div class="grid2">
+    <div class="card" id="r-exp" data-embeddable><h3>Отклики по требуемому опыту</h3><div class="bars" data-draw="respbars" data-section="Опыт" data-source="stats"></div></div>
+    <div class="card" id="r-format" data-embeddable><h3>Отклики по формату работы</h3><div class="bars" data-draw="respbars" data-section="Формат" data-source="stats"></div></div>
+  </div>
+
+  <h2 id="h-geo">География и работодатели</h2>
+  <div class="grid2">
+    <div class="card" id="c-region" data-embeddable><h3>Москва, Петербург, регионы</h3><div class="bars" data-draw="pctbars" data-section="Регион" data-source="stats"></div></div>
+    <div class="card" id="c-cities" data-embeddable><h3>Города (топ-15)</h3><div class="bars" data-draw="pctbars" data-section="Города" data-source="stats"></div></div>
+    <div class="card" id="c-employers" data-embeddable><h3>Работодатели с наибольшим числом вакансий</h3><div class="bars" data-draw="pctbars" data-section="Работодатели" data-source="stats"></div></div>
+    <div class="card" id="c-weeks" data-embeddable><h3>Дата публикации, по неделям</h3><div class="bars" data-draw="pctbars" data-section="Публикации по неделям" data-source="stats" data-keep-order="1"></div></div>
+  </div>
+
+  <details id="method">
+    <summary>Как собраны и посчитаны данные</summary>
+    <p>Источник — только hh.ru. Поиск по названию вакансии: «(1С OR 1C) AND (программист OR разработчик OR developer)», активные вакансии на всех площадках hh.ru. Вакансии из других стран (<span data-draw="kpi" data-item="Вакансии вне России" data-f="n" data-source="stats" data-field="n">—</span>, в основном Беларусь и Казахстан) входят в общие доли, но не в зарплаты: там они в другой валюте. В выдаче hh.ru одинаковые вакансии одного работодателя в разных городах схлопываются, поэтому список собран из нескольких срезов: по опыту, формату работы, регионам и их сочетаниям. После удаления повторов по ID каждая карточка открыта в браузере Playwright, а данные взяты из встроенной структуры страницы: вилка и gross/net, опыт, формат, график, тип договора, ключевые навыки, IT-аккредитация, число откликов, дата публикации и полное описание.</p>
+    <p>Ограничения. Задачи, стек, конфигурации и условия определены поиском по ключевым словам в тексте, поэтому возможны ложные срабатывания (например, «учёт» или «запрос» в общем смысле): читайте доли как порядок величин. Зарплату указывает только часть работодателей. Надбавки — корреляция, а не причина. Число откликов — накопленный счётчик hh.ru: у старых вакансий оно больше. Вакансии одного работодателя в разных городах с одинаковым текстом считаются отдельно, их доля показана в источнике («Дубли по городам»).</p>
+  </details>
+</div>
+
+<script>
+(function () {
+  const S = 'stats';
+  const fmt = d3.format(',');
+  const nf = (x) => x == null ? '—' : fmt(Math.round(x)).replace(/,/g, ' ');
+  const enc = (s) => encodeURIComponent(String(s));
+  const whereOf = (r) => 'section=' + enc(r.section) + '&item=' + enc(r.item);
+  const num = (x) => (x === null || x === undefined || x === '') ? null : +x;
+  function rowsOf(section) {
+    const d = dash.data(S);
+    if (d.status !== 'ok') return null;
+    return d.data.filter((r) => r.section === section);
+  }
+  function placeholder(el, d) {
+    el.replaceChildren();
+    if (d.status === 'error' || d.status === 'missing') { const p = document.createElement('div'); p.className = 'err'; p.textContent = 'Не удалось загрузить данные для этого графика.'; el.append(p); }
+    else el.textContent = '—';
+  }
+  function tipFor(el) {
+    const tip = document.createElement('div'); tip.className = 'tip'; tip.hidden = true; el.append(tip);
+    return {
+      show(ev, lines) {
+        tip.replaceChildren(...lines.map((t, i) => { const d = document.createElement('div'); if (i) d.className = 't2'; d.textContent = t; return d; }));
+        tip.hidden = false;
+        const box = el.getBoundingClientRect();
+        let x = ev.clientX - box.left + 12, y = ev.clientY - box.top + 12;
+        const w = tip.offsetWidth; if (x + w > box.width) x = Math.max(0, ev.clientX - box.left - w - 12);
+        tip.style.left = x + 'px'; tip.style.top = y + 'px';
+      },
+      hide() { tip.hidden = true; }
+    };
+  }
+  function mk(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function mark(e, r, field) { e.setAttribute('data-source', S); e.setAttribute('data-field', field); e.setAttribute('data-where', whereOf(r)); return e; }
+
+  // single numbers
+  dash.draw('kpi', (el) => {
+    const d = dash.data(S);
+    if (d.status !== 'ok') { el.textContent = '—'; return; }
+    const r = d.data.find((x) => x.section === 'Итого' && x.item === el.dataset.item);
+    const f = el.dataset.f;
+    el.setAttribute('data-where', r ? whereOf(r) : '');
+    el.textContent = r ? nf(num(r[f])) : '—';
+  });
+  dash.draw('topitem', (el) => {
+    const rs = rowsOf(el.dataset.section);
+    if (!rs || !rs.length) { el.textContent = '—'; return; }
+    const top = rs.slice().sort((a, b) => num(b.n) - num(a.n))[0];
+    el.replaceChildren(document.createTextNode(top.item + ' ('), mark(mk('span', null, nf(num(top.pct))), top, 'pct'), document.createTextNode('% вакансий)'));
+  });
+
+  // percent bars
+  dash.draw('pctbars', {
+    mount(el) { return {}; },
+    update(el) {
+      const d = dash.data(S); const rs = rowsOf(el.dataset.section);
+      if (!rs) { placeholder(el, d); return; }
+      el.replaceChildren();
+      const list = el.dataset.keepOrder ? rs.slice().sort((a, b) => num(a.order) - num(b.order)) : rs.slice().sort((a, b) => num(b.n) - num(a.n));
+      const max = d3.max(list, (r) => num(r.pct)) || 1;
+      const tip = tipFor(el);
+      for (const r of list) {
+        if (!num(r.n)) continue;
+        const row = mk('div', 'brow');
+        const nm = mk('div', 'nm', r.item);
+        const track = mk('div', 'track'); const fill = mk('div', 'fill');
+        fill.style.width = (100 * num(r.pct) / max) + '%'; fill.style.background = dash.colors[0];
+        track.append(fill);
+        const v = mk('div', 'v');
+        v.append(mark(mk('span', null, nf(num(r.pct))), r, 'pct'), document.createTextNode('% '));
+        const c = mark(mk('span', 'muted', nf(num(r.n))), r, 'n'); v.append(c);
+        row.append(nm, track, v);
+        row.addEventListener('mousemove', (ev) => {
+          const lines = [r.item, nf(num(r.n)) + ' вакансий · ' + nf(num(r.pct)) + '%'];
+          if (num(r.n_sal) >= 10 && num(r.median)) lines.push('Медиана з/п: ' + nf(num(r.median)) + ' ₽ (по ' + nf(num(r.n_sal)) + ' вак.)');
+          if (num(r.premium_36) != null) lines.push('Надбавка при опыте 3–6 лет: ' + (num(r.premium_36) > 0 ? '+' : '') + num(r.premium_36) + '%');
+          tip.show(ev, lines);
+        });
+        row.addEventListener('mouseleave', () => tip.hide());
+        el.append(row);
+      }
+    }
+  });
+
+  // salary bars: median dot + IQR line on a shared scale
+  dash.draw('salbars', (el) => {
+    const d = dash.data(S); const rs = rowsOf(el.dataset.section);
+    if (!rs) { placeholder(el, d); return; }
+    el.replaceChildren();
+    const list = rs.filter((r) => num(r.median) && num(r.n_sal) >= 3).sort((a, b) => num(a.order) - num(b.order));
+    const max = d3.max(list, (r) => num(r.p75) || num(r.median)) || 1;
+    const tip = tipFor(el);
+    for (const r of list) {
+      const row = mk('div', 'brow');
+      const track = mk('div', 'track');
+      if (num(r.p25) != null && num(r.p75) != null) { const iqr = mk('div', 'iqr'); iqr.style.left = (100 * num(r.p25) / max) + '%'; iqr.style.width = (100 * (num(r.p75) - num(r.p25)) / max) + '%'; track.append(iqr); }
+      const dot = mk('div', 'dot'); dot.style.left = (100 * num(r.median) / max) + '%'; dot.style.background = dash.colors[0]; track.append(dot);
+      const v = mk('div', 'v');
+      v.append(mark(mk('span', null, nf(num(r.median))), r, 'median'), document.createTextNode(' '), mark(mk('span', 'muted', '(' + nf(num(r.n_sal)) + ')'), r, 'n_sal'));
+      row.append(mk('div', 'nm', r.item), track, v);
+      row.addEventListener('mousemove', (ev) => {
+        const lines = [r.item, 'Медиана: ' + nf(num(r.median)) + ' ₽'];
+        if (num(r.p25) != null) lines.push('Половина вакансий: ' + nf(num(r.p25)) + ' – ' + nf(num(r.p75)) + ' ₽');
+        lines.push('Вакансий с з/п: ' + nf(num(r.n_sal)) + (num(r.n) ? ' из ' + nf(num(r.n)) : ''));
+        tip.show(ev, lines);
+      });
+      row.addEventListener('mouseleave', () => tip.hide());
+      el.append(row);
+    }
+  });
+
+  // responses
+  dash.draw('respbars', (el) => {
+    const d = dash.data(S); const rs = rowsOf(el.dataset.section);
+    if (!rs) { placeholder(el, d); return; }
+    el.replaceChildren();
+    const list = rs.filter((r) => num(r.resp_median) != null).sort((a, b) => num(a.order) - num(b.order));
+    const max = d3.max(list, (r) => num(r.resp_median)) || 1;
+    const tip = tipFor(el);
+    for (const r of list) {
+      const row = mk('div', 'brow');
+      const track = mk('div', 'track'); const fill = mk('div', 'fill');
+      fill.style.width = (100 * num(r.resp_median) / max) + '%'; fill.style.background = dash.colors[0]; track.append(fill);
+      const v = mk('div', 'v'); v.append(mark(mk('span', null, nf(num(r.resp_median))), r, 'resp_median'));
+      row.append(mk('div', 'nm', r.item), track, v);
+      row.addEventListener('mousemove', (ev) => tip.show(ev, [r.item, 'Медиана откликов: ' + nf(num(r.resp_median)), 'Вакансий: ' + nf(num(r.n))]));
+      row.addEventListener('mouseleave', () => tip.hide());
+      el.append(row);
+    }
+  });
+
+  // premium table
+  dash.draw('premium', (tb) => {
+    const d = dash.data(S);
+    tb.replaceChildren();
+    if (d.status !== 'ok') {
+      if (d.status === 'error') { const tr = mk('tr'); const td = mk('td', 'err', 'Не удалось загрузить данные.'); td.colSpan = 5; tr.append(td); tb.append(tr); }
+      return;
+    }
+    const skip = new Set(['Итого', 'Опыт', 'Грейд', 'Регион', 'Формат', 'Аккредитация']);
+    const list = d.data.filter((r) => !skip.has(r.section) && num(r.premium_36) != null).sort((a, b) => num(b.premium_36) - num(a.premium_36));
+    for (const r of list) {
+      const tr = mk('tr'); tr.setAttribute('data-key', enc(r.section) + ',' + enc(r.item));
+      const p = num(r.premium_36);
+      tr.append(mk('td', null, r.item), mk('td', null, r.section), mk('td', 'num', nf(num(r.pct))), mk('td', 'num', nf(num(r.median))), mk('td', 'num ' + (p > 0 ? 'pos' : p < 0 ? 'neg' : ''), (p > 0 ? '+' : '') + p));
+      tb.append(tr);
+    }
+  });
+})();
+</script>

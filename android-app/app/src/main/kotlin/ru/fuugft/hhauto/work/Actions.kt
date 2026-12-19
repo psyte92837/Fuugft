@@ -1,0 +1,132 @@
+package ru.fuugft.hhauto.work
+
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import ru.fuugft.hhauto.App
+import ru.fuugft.hhauto.core.Application
+import ru.fuugft.hhauto.core.ApplyStatus
+import ru.fuugft.hhauto.core.HhParser
+import ru.fuugft.hhauto.core.Resume
+import ru.fuugft.hhauto.core.SearchCollect
+import ru.fuugft.hhauto.core.Vacancy
+import ru.fuugft.hhauto.core.ru
+import ru.fuugft.hhauto.data.Item
+import ru.fuugft.hhauto.data.StopException
+import ru.fuugft.hhauto.web.ApplyController
+import ru.fuugft.hhauto.web.WebLoader
+import kotlin.random.Random
+
+/** Сбор найденных вакансий, загрузка резюме и фоновые отклики. */
+class Actions(private val app: App) {
+    private val repo get() = app.repo
+    private val loader get() = app.loader
+    private fun now() = System.currentTimeMillis() / 1000
+
+    /** Вакансии, которые будут пропущены без попытки отклика. */
+    fun willSkip(v: Vacancy, letterEnabled: Boolean): ApplyStatus? = when {
+        v.userTestPresent -> ApplyStatus.SKIPPED_TEST
+        v.letterRequired && !letterEnabled -> ApplyStatus.SKIPPED_LETTER
+        else -> null
+    }
+
+    fun collect(searchUrl: String?) = app.jobs.launch("Сбор вакансий") { progress ->
+        if (!SearchCollect.isSearchUrl(searchUrl)) throw StopException("Сначала выполните поиск на hh.ru: введите запрос и откройте список вакансий, затем нажмите «Собрать».")
+        val s = repo.data.value.settings
+        val all = mutableListOf<Vacancy>()
+        var page = 0
+        while (page < 20) {
+            progress("Сбор: страница ${page + 1}, найдено ${SearchCollect.filter(all, now(), s.days, s.maxCount).size}")
+            val r = loader.load(SearchCollect.pageUrl(searchUrl!!, page), HhParser.EXTRACT_STATE_JS)
+            if (r.isCaptcha) throw StopException("hh.ru просит подтвердить, что вы не робот. Пройдите проверку во вкладке «Поиск» и повторите.")
+            val parsed = r.value?.let { HhParser.parseSearch(it, now()) }
+                ?: throw StopException("Не удалось прочитать выдачу hh.ru (${r.finalUrl}).")
+            all += parsed.vacancies
+            if (!SearchCollect.needMore(parsed.vacancies, SearchCollect.filter(all, now(), s.days, s.maxCount).size, now(), s.days, s.maxCount)) break
+            page++
+            delay(Random.nextLong(1500, 3000))
+        }
+        val list = SearchCollect.filter(all, now(), s.days, s.maxCount)
+        repo.update { d ->
+            d.copy(list = list.map { v -> Item(v, checked = willSkip(v, s.letterEnabled) == null) }, listSearchUrl = searchUrl)
+        }
+        repo.log("Собрано ${list.size} вакансий: $searchUrl")
+        val skip = list.count { willSkip(it, s.letterEnabled) != null }
+        "Найдено ${list.size} вакансий за ${s.days} дн." + if (skip > 0) " $skip из них будут пропущены (тест или нужно письмо) — они не отмечены." else ""
+    }
+
+    fun loadResumes() = app.jobs.launch("Загрузка резюме", background = false) { progress ->
+        progress("Открываю «Мои резюме» на hh.ru…")
+        val r = loader.load("https://hh.ru/applicant/resumes", WebLoader.RESUMES_JS, waitMs = 12_000)
+        if (r.isLogin) throw StopException("Нет входа в hh.ru. Войдите во вкладке «Поиск» (кнопка «Войти» на сайте) и повторите.")
+        val arr = r.value?.let { runCatching { Json.parseToJsonElement(it) as? JsonArray }.getOrNull() }
+        val list = arr.orEmpty().mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val h = (o["h"] as? JsonPrimitive)?.content ?: return@mapNotNull null
+            Resume(h, (o["t"] as? JsonPrimitive)?.content?.ifBlank { null } ?: "Резюме")
+        }
+        repo.log("Мои резюме: ${r.finalUrl} — найдено ${list.size}")
+        if (list.isEmpty()) throw StopException("На странице «Мои резюме» резюме не найдены (${r.finalUrl}). Проверьте вход на hh.ru.")
+        repo.settings { st ->
+            st.copy(resumes = list, resumeHash = st.resumeHash?.takeIf { h -> list.any { it.hash == h } } ?: list.singleOrNull()?.hash)
+        }
+        "Найдено резюме: ${list.size}" + if (list.size > 1) ". Отметьте нужное галочкой." else ""
+    }
+
+    fun applyChecked() = app.jobs.launch("Отклики") { progress ->
+        val d = repo.data.value
+        val s = d.settings
+        val resume = s.resume ?: throw StopException("Выберите резюме в «Настройках».")
+        val letter = s.letterText.trim().takeIf { s.letterEnabled && it.isNotEmpty() }
+        if (s.letterEnabled && letter == null) throw StopException("Включено сопроводительное письмо, но текст пустой. Заполните его в «Настройках».")
+        val items = d.list.filter { it.checked && it.status == null }
+        if (items.isEmpty()) throw StopException("Нет отмеченных вакансий.")
+        val controller = ApplyController(loader.webView(), repo.applyScript(), repo.selectorsJson())
+        var sent = 0
+        var skipped = 0
+        var failsInRow = 0
+        try {
+        for ((i, item) in items.withIndex()) {
+            val v = item.vacancy
+            progress("Отклик ${i + 1}/${items.size}: ${v.name}\nОтправлено $sent · пропущено $skipped")
+            val pre = willSkip(v, letter != null)
+            val (status, detail) = if (pre != null) {
+                pre to null
+            } else {
+                val o = controller.run(v.url, ApplyController.Params(
+                    auto = true, resumeHash = resume.hash, resumeTitle = resume.title, letter = letter,
+                    letterRequired = v.letterRequired, relocationConfirm = s.relocationConfirm,
+                ))
+                o.toStatus() to listOf(o.detail, if (o.dataQa.isNotEmpty()) "data-qa: " + o.dataQa.take(20).joinToString() else "")
+                    .filter { it.isNotBlank() }.joinToString("; ").ifBlank { null }
+            }
+            if (status == ApplyStatus.CAPTCHA) {
+                throw StopException("hh.ru просит подтвердить, что вы не робот. Откройте «Поиск», пройдите проверку и снова нажмите «Откликнуться» — продолжится с оставшихся. Отправлено: $sent.")
+            }
+            if (status == ApplyStatus.CANCELLED) break
+            repo.record(Application(v.id, v.name, v.company, resume.hash, status, detail, letter != null && status == ApplyStatus.SENT, now()))
+            if (status == ApplyStatus.SENT) sent++ else skipped++
+            if (status == ApplyStatus.FAILED) {
+                failsInRow++
+                repo.log("Ошибка на «${v.name}»: $detail")
+                if (failsInRow >= 5) throw StopException("5 ошибок подряд — остановлено. Возможно, исчерпан дневной лимит откликов hh.ru или изменилась страница. Отправлено: $sent. Подробности — в «Журнале».")
+            } else failsInRow = 0
+            if (pre == null && i < items.lastIndex) {
+                val lo = s.pauseMinSec.coerceAtLeast(2)
+                val hi = s.pauseMaxSec.coerceAtLeast(lo)
+                var left = Random.nextInt(lo, hi + 1)
+                while (left > 0) { progress("Пауза $left с · отправлено $sent · пропущено $skipped · осталось ${items.size - i - 1}"); delay(1000); left-- }
+            }
+        }
+        } finally {
+            controller.abort() // при «Остановить» прерываем сценарий на странице
+        }
+        repo.log("Отклики: отправлено $sent, пропущено $skipped")
+        "Готово: отправлено $sent, пропущено $skipped."
+    }
+
+    @Suppress("unused")
+    private fun statusText(s: ApplyStatus) = s.ru()
+}

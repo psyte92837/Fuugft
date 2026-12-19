@@ -60,7 +60,7 @@ class WebLoader(private val context: Context, private val debug: Boolean) {
     }
 
     /**
-     * Скрытый WebView держим прикреплённым к окну активности (1×1 px, прозрачный): у полностью
+     * Скрытый WebView держим прикреплённым к окну активности (прозрачный, под интерфейсом): у полностью
      * откреплённого WebView некоторые версии Android приостанавливают таймеры и рендер страницы.
      */
     fun attach(activity: android.app.Activity) {
@@ -68,12 +68,23 @@ class WebLoader(private val context: Context, private val debug: Boolean) {
         (w.parent as? android.view.ViewGroup)?.removeView(w)
         val rootView = activity.findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
         w.alpha = 0f
-        rootView.addView(w, 0, android.view.ViewGroup.LayoutParams(1, 1))
+        // Скрытая страница не должна получать касания пользователя.
+        w.setOnTouchListener { _, _ -> true }
+        w.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        // Полный размер окна (страница вёрстается как на телефоне), но под интерфейсом и прозрачный.
+        rootView.addView(w, 0, android.view.ViewGroup.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
     fun detach() {
-        web?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        web?.let {
+            (it.parent as? android.view.ViewGroup)?.removeView(it)
+            it.layout(0, 0, 1080, 2200)
+        }
     }
+
+    /** Скрытый WebView — для фоновых откликов. */
+    fun webView(): WebView = ensure().also { it.resumeTimers(); it.onResume() }
 
     /**
      * Загрузить страницу и выполнить js. Если waitMs > 0 — повторять js, пока он не вернёт

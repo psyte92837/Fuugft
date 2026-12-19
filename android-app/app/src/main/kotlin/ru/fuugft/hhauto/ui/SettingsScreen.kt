@@ -1,16 +1,22 @@
 package ru.fuugft.hhauto.ui
 
+import android.webkit.CookieManager
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,142 +24,108 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.serialization.json.Json
+import ru.fuugft.hhauto.App
 import ru.fuugft.hhauto.BuildConfig
-import ru.fuugft.hhauto.core.Limits
-import ru.fuugft.hhauto.core.Prompts
-import ru.fuugft.hhauto.core.llm.GeminiClient
-import ru.fuugft.hhauto.core.llm.ProviderType
-import ru.fuugft.hhauto.core.llm.maskKey
-
-private val PRESETS = listOf(
-    "OpenAI" to "https://api.openai.com/v1",
-    "OpenRouter" to "https://openrouter.ai/api/v1",
-    "DeepSeek" to "https://api.deepseek.com/v1",
-    "Gemini (OpenAI-совм.)" to "https://generativelanguage.googleapis.com/v1beta/openai",
-    "Ollama" to "http://192.168.1.10:11434/v1",
-)
 
 @Composable
-fun SettingsScreen(vm: MainVm, openAccount: () -> Unit) {
-    val d by vm.data.collectAsStateWithLifecycle()
-    val busy by vm.busy.collectAsStateWithLifecycle()
-    var s by remember(d.settings) { mutableStateOf(d.settings) }
-    val provider = s.llm.provider
-    var key by remember(provider) { mutableStateOf("") }
-    val savedKey = vm.repo.apiKey(provider.name)
-    var checkResult by remember { mutableStateOf<String?>(null) }
-    var models by remember(provider) { mutableStateOf<List<String>>(emptyList()) }
-    var confirmAuto by remember { mutableStateOf(false) }
-    var selectors by remember(d.settings.selectorsOverride) { mutableStateOf(d.settings.selectorsOverride) }
+private fun Title(t: String) = Text(t, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
 
-    fun save() { vm.repo.update { it.copy(settings = s) } }
+@Composable
+private fun NumberField(label: String, value: Int, modifier: Modifier = Modifier, onChange: (Int) -> Unit) {
+    var text by remember(value) { mutableStateOf(value.toString()) }
+    OutlinedTextField(
+        value = text, onValueChange = { t -> text = t.filter(Char::isDigit); text.toIntOrNull()?.let(onChange) },
+        label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = modifier.padding(vertical = 3.dp),
+    )
+}
+
+@Composable
+fun SettingsScreen(app: App, openSearch: () -> Unit) {
+    val d by app.repo.data.collectAsStateWithLifecycle()
+    val busy by app.jobs.busy.collectAsStateWithLifecycle()
+    val s = d.settings
+    var letter by remember(s.letterText) { mutableStateOf(s.letterText) }
+    var selectors by remember { mutableStateOf(s.selectorsOverride) }
+    var advanced by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).verticalScroll(rememberScrollState())) {
-        SectionTitle("Аккаунт hh.ru")
-        OutlinedButton(onClick = openAccount) { Text("Войти / выйти") }
+        Title("Резюме для откликов")
+        Text("Войдите на hh.ru во вкладке «Поиск», затем загрузите список резюме и отметьте нужное.", style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { app.actions.loadResumes() }, enabled = busy == null) { Text(if (s.resumes.isEmpty()) "Загрузить мои резюме" else "Обновить список") }
+            OutlinedButton(onClick = { app.browser.load("https://hh.ru/account/login?backurl=%2Fapplicant%2Fresumes"); openSearch() }) { Text("Войти на hh.ru") }
+        }
+        s.resumes.forEach { r ->
+            Row(Modifier.fillMaxWidth().clickable { app.repo.settings { it.copy(resumeHash = r.hash) } }, verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = r.hash == s.resumeHash, onCheckedChange = { app.repo.settings { it.copy(resumeHash = r.hash) } })
+                Text(r.title)
+            }
+        }
+        if (s.resumes.isNotEmpty() && s.resume == null) Text("Отметьте резюме галочкой", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 
-        SectionTitle("Модель ИИ")
-        Chips(listOf(ProviderType.GEMINI to "Google Gemini", ProviderType.OPENAI_COMPAT to "OpenAI-совместимый"), provider) {
-            s = s.copy(llm = s.llm.copy(provider = it, model = if (it == ProviderType.GEMINI) GeminiClient.DEFAULT_MODEL else "")); save()
+        Title("Сопроводительное письмо")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Прикладывать письмо", Modifier.weight(1f))
+            Switch(checked = s.letterEnabled, onCheckedChange = { c -> app.repo.settings { it.copy(letterEnabled = c, letterText = letter) } })
         }
-        if (provider == ProviderType.GEMINI) {
-            Text("Ключ: aistudio.google.com → Get API key. По умолчанию модель ${GeminiClient.DEFAULT_MODEL}; другую можно выбрать из списка ниже.", style = MaterialTheme.typography.bodySmall)
-        } else {
-            Text("Пресеты адреса:", style = MaterialTheme.typography.bodySmall)
-            Chips(PRESETS.map { it.second to it.first }, s.llm.baseUrl) { s = s.copy(llm = s.llm.copy(baseUrl = it)) }
-            Field("Base URL", s.llm.baseUrl, { s = s.copy(llm = s.llm.copy(baseUrl = it.trim())) })
-        }
+        Text(
+            if (s.letterEnabled) "Письмо прикладывается ко всем откликам; вакансии, где письмо обязательно, тоже получают отклик."
+            else "Без письма. Вакансии, где письмо обязательно, пропускаются.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         OutlinedTextField(
-            value = key, onValueChange = { key = it },
-            label = { Text(if (savedKey.isBlank()) "API-ключ" else "API-ключ (сохранён: ${maskKey(savedKey)})") },
-            visualTransformation = PasswordVisualTransformation(), singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+            value = letter, onValueChange = { letter = it }, label = { Text("Текст письма") },
+            minLines = 5, maxLines = 14, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         )
-        Field("Модель", s.llm.model, { s = s.copy(llm = s.llm.copy(model = it.trim())) })
-        OutlinedButton(onClick = {
-            if (key.isNotBlank()) { vm.repo.setApiKey(provider.name, key); key = "" }
-            save(); vm.loadModels { models = it }
-        }, enabled = busy == null) { Text("Загрузить список моделей") }
-        if (models.isNotEmpty()) {
-            Text("Выберите модель (${models.size}):", style = MaterialTheme.typography.labelMedium)
-            Chips(models.map { it to it }, s.llm.model) { m -> s = s.copy(llm = s.llm.copy(model = m)); save() }
-        }
-        Field("Температура", s.llm.temperature.toString(), { v -> v.replace(',', '.').toDoubleOrNull()?.let { s = s.copy(llm = s.llm.copy(temperature = it.coerceIn(0.0, 1.5))) } })
-        Field("Запросов в минуту", s.llm.requestsPerMinute.toString(), { v -> v.toIntOrNull()?.let { s = s.copy(llm = s.llm.copy(requestsPerMinute = it.coerceIn(1, 120))) } }, number = true)
-        Field("Дневной бюджет токенов", s.llm.dailyTokenBudget.toString(), { v -> v.toIntOrNull()?.let { s = s.copy(llm = s.llm.copy(dailyTokenBudget = it)) } }, number = true)
-        Field("Оценивать вакансий за запуск", s.maxEvaluatePerRun.toString(), { v -> v.toIntOrNull()?.let { s = s.copy(maxEvaluatePerRun = it.coerceIn(1, 200)) } }, number = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
-                if (key.isNotBlank()) { vm.repo.setApiKey(provider.name, key); key = "" }
-                save(); vm.toast("Сохранено")
-            }) { Text("Сохранить") }
-            OutlinedButton(onClick = {
-                if (key.isNotBlank()) { vm.repo.setApiKey(provider.name, key); key = "" }
-                save(); vm.checkKey { checkResult = it }
-            }, enabled = busy == null) { Text("Проверить ключ") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = { app.repo.settings { it.copy(letterText = letter) }; app.jobs.toast("Письмо сохранено") }, enabled = letter != s.letterText) { Text("Сохранить письмо") }
+            Text("  ${letter.length} знаков", style = MaterialTheme.typography.bodySmall)
         }
 
-        SectionTitle("Письма")
-        SwitchRow("Писать письмо, даже если оно необязательно", s.writeLetterWhenOptional) { s = s.copy(writeLetterWhenOptional = it); save() }
-        Field("Инструкция для писем", s.letterPrompt, { s = s.copy(letterPrompt = it) }, lines = 6)
+        Title("Сбор и отклики")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { save(); vm.toast("Сохранено") }) { Text("Сохранить") }
-            TextButton(onClick = { s = s.copy(letterPrompt = Prompts.LETTER_SYSTEM_DEFAULT); save() }) { Text("По умолчанию") }
-        }
-
-        SectionTitle("Отклики")
-        Text("Вакансии с тестовым заданием или анкетой пропускаются всегда.", style = MaterialTheme.typography.bodySmall)
-        SwitchRow("Откликаться на вакансии в других странах", s.relocationConfirm) { s = s.copy(relocationConfirm = it); save() }
-        SwitchRow("Разрешить режим «Авто»", s.autoEnabled) { if (it) confirmAuto = true else { s = s.copy(autoEnabled = false); save() } }
-        Field("Дневной лимит (макс. ${Limits.MAX_DAILY})", s.dailyLimit.toString(), { v -> v.toIntOrNull()?.let { s = s.copy(dailyLimit = it.coerceIn(1, Limits.MAX_DAILY)) } }, number = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Field("Пауза от, с", s.pauseMinSec.toString(), { v -> v.toIntOrNull()?.let { s = s.copy(pauseMinSec = it.coerceIn(30, 900)) } }, number = true, modifier = Modifier.weight(1f))
-            Field("до, с", s.pauseMaxSec.toString(), { v -> v.toIntOrNull()?.let { s = s.copy(pauseMaxSec = it.coerceIn(30, 1800)) } }, number = true, modifier = Modifier.weight(1f))
+            NumberField("За сколько дней", s.days, Modifier.weight(1f)) { v -> app.repo.settings { it.copy(days = v.coerceIn(1, 30)) } }
+            NumberField("Максимум вакансий", s.maxCount, Modifier.weight(1f)) { v -> app.repo.settings { it.copy(maxCount = v.coerceIn(1, 500)) } }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Field("Тихие часы с", s.quietFrom.toString(), { v -> v.toIntOrNull()?.let { s = s.copy(quietFrom = it.coerceIn(0, 23)) } }, number = true, modifier = Modifier.weight(1f))
-            Field("до", s.quietTo.toString(), { v -> v.toIntOrNull()?.let { s = s.copy(quietTo = it.coerceIn(0, 23)) } }, number = true, modifier = Modifier.weight(1f))
+            NumberField("Пауза от, с", s.pauseMinSec, Modifier.weight(1f)) { v -> app.repo.settings { it.copy(pauseMinSec = v.coerceIn(2, 600)) } }
+            NumberField("до, с", s.pauseMaxSec, Modifier.weight(1f)) { v -> app.repo.settings { it.copy(pauseMaxSec = v.coerceIn(2, 900)) } }
         }
-        Button(onClick = { save(); vm.toast("Сохранено") }) { Text("Сохранить") }
-
-        SectionTitle("Селекторы hh.ru")
-        Text("Если hh.ru поменял разметку, вставьте сюда исправленный JSON (формат — как assets/hh_selectors.json). Пусто — встроенные селекторы.", style = MaterialTheme.typography.bodySmall)
-        Field("JSON селекторов", selectors, { selectors = it }, lines = 4)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
-                val ok = selectors.isBlank() || runCatching { Json.parseToJsonElement(selectors) }.isSuccess
-                if (ok) { s = s.copy(selectorsOverride = selectors.trim()); save(); vm.toast("Селекторы сохранены") } else vm.toast("Некорректный JSON")
-            }) { Text("Сохранить") }
-            TextButton(onClick = { selectors = vm.repo.selectorsJson() }) { Text("Показать текущие") }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Откликаться на вакансии в других странах", Modifier.weight(1f))
+            Switch(checked = s.relocationConfirm, onCheckedChange = { c -> app.repo.settings { it.copy(relocationConfirm = c) } })
         }
+        Text("Вакансии с тестом и любые ошибки пропускаются. При капче hh.ru процесс останавливается — пройдите проверку во вкладке «Поиск» и запустите снова. У hh.ru есть дневной лимит откликов (около 200).", style = MaterialTheme.typography.bodySmall)
 
-        SectionTitle("Данные")
-        TextButton(onClick = { vm.repo.clearAll(); vm.toast("Вакансии, оценки и журнал очищены") }) { Text("Очистить вакансии и журнал") }
-        Text("Версия ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 12.dp))
-    }
+        Title("Аккаунт")
+        TextButton(onClick = {
+            CookieManager.getInstance().removeAllCookies(null); CookieManager.getInstance().flush()
+            app.repo.settings { it.copy(resumes = emptyList(), resumeHash = null) }
+            app.browser.load("https://hh.ru/")
+            app.jobs.toast("Вы вышли из hh.ru в приложении")
+        }) { Text("Выйти из hh.ru") }
 
-    checkResult?.let {
-        AlertDialog(onDismissRequest = { checkResult = null }, confirmButton = { TextButton(onClick = { checkResult = null }) { Text("OK") } },
-            title = { Text("Проверка ключа") }, text = { Text(it) })
-    }
-    if (confirmAuto) {
-        AlertDialog(
-            onDismissRequest = { confirmAuto = false },
-            title = { Text("Режим «Авто»") },
-            text = {
-                Text("Правила hh.ru запрещают автоматизацию, аккаунт могут ограничить — риск на вас.\n\n" +
-                    "В «Авто» приложение откликается само, но только при открытом экране сеанса, с паузами, дневным лимитом и тихими часами. " +
-                    "При капче, тесте или незнакомом экране сеанс останавливается. Капчу приложение не обходит.")
-            },
-            confirmButton = { TextButton(onClick = { s = s.copy(autoEnabled = true); save(); confirmAuto = false }) { Text("Понимаю, включить") } },
-            dismissButton = { TextButton(onClick = { confirmAuto = false }) { Text("Отмена") } },
-        )
+        TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Скрыть дополнительно" else "Дополнительно: селекторы hh.ru") }
+        if (advanced) {
+            Text("Если hh.ru поменял разметку, вставьте исправленный JSON (формат как assets/hh_selectors.json). Пусто — встроенные.", style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(value = selectors, onValueChange = { selectors = it }, label = { Text("JSON селекторов") }, minLines = 4, maxLines = 12, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    if (selectors.isBlank() || runCatching { Json.parseToJsonElement(selectors) }.isSuccess) {
+                        app.repo.settings { it.copy(selectorsOverride = selectors.trim()) }; app.jobs.toast("Сохранено")
+                    } else app.jobs.toast("Некорректный JSON")
+                }) { Text("Сохранить") }
+                TextButton(onClick = { selectors = app.repo.selectorsJson() }) { Text("Показать текущие") }
+            }
+        }
+        Text("Версия ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 16.dp))
     }
 }

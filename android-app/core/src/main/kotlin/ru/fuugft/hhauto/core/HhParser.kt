@@ -29,16 +29,16 @@ object HhParser {
 
     data class SearchPage(val total: Int?, val vacancies: List<Vacancy>)
 
-    fun parseSearch(raw: String, now: Long = System.currentTimeMillis() / 1000, profileId: String? = null): SearchPage? {
+    fun parseSearch(raw: String, now: Long = System.currentTimeMillis() / 1000): SearchPage? {
         val state = parseState(raw) ?: return null
         val result = state.obj("vacancySearchResult") ?: return null
         val list = (result["vacancies"] as? JsonArray).orEmpty().mapNotNull { el ->
-            (el as? JsonObject)?.let { parseSerpItem(it, now, profileId) }
+            (el as? JsonObject)?.let { parseSerpItem(it, now) }
         }
         return SearchPage(result.int("totalResults"), list)
     }
 
-    private fun parseSerpItem(v: JsonObject, now: Long, profileId: String?): Vacancy? {
+    private fun parseSerpItem(v: JsonObject, now: Long): Vacancy? {
         val id = v.str("vacancyId") ?: return null
         val company = v.obj("company")
         val comp = v.obj("compensation")
@@ -68,7 +68,6 @@ object HhParser {
             userTestPresent = v.bool("userTestPresent") ?: false,
             letterRequired = v.bool("@responseLetterRequired") ?: false,
             fetchedAt = now,
-            profileId = profileId,
         )
     }
 

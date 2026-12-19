@@ -34,9 +34,7 @@ class ApplyController(
     private var active: Params? = null
     private var clickedOnce = false
 
-    init {
-        web.addJavascriptInterface(Bridge(), "HhBridge")
-        web.webViewClient = object : WebViewClient() {
+    private val client = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
                 pageFinished?.let { if (!it.isCompleted) it.complete(url) }
                 val p = active
@@ -49,7 +47,10 @@ class ApplyController(
                     }
                 }
             }
-        }
+    }
+
+    init {
+        web.addJavascriptInterface(Bridge(), "HhBridge")
     }
 
     inner class Bridge {
@@ -78,6 +79,8 @@ class ApplyController(
 
     /** Открыть вакансию и выполнить сценарий. Возвращает итог (READY в режиме «один тап»). */
     suspend fun run(vacancyUrl: String, p: Params): ApplyOutcome {
+        // WebView общий со сбором страниц — каждый раз ставим свой обработчик.
+        web.webViewClient = client
         active = p
         clickedOnce = false
         val loaded = CompletableDeferred<String>()

@@ -111,7 +111,8 @@ private fun ResultList(app: App, list: List<Item>, busy: String?, openBrowser: (
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { app.actions.applyChecked() }, enabled = busy == null && checked > 0, modifier = Modifier.weight(1f)) {
-                Text("Откликнуться ($checked)")
+                val block = minOf(checked, app.repo.data.value.settings.batchSize)
+                Text(if (checked > block) "Откликнуться: $block из $checked" else "Откликнуться ($checked)")
             }
             OutlinedButton(onClick = { repo.update { it.copy(list = emptyList()) } }, enabled = busy == null) { Text("Очистить") }
         }

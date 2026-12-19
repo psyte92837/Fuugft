@@ -99,6 +99,7 @@ fun SettingsScreen(app: App, openSearch: () -> Unit) {
             NumberField("Пауза от, с", s.pauseMinSec, Modifier.weight(1f)) { v -> app.repo.settings { it.copy(pauseMinSec = v.coerceIn(2, 600)) } }
             NumberField("до, с", s.pauseMaxSec, Modifier.weight(1f)) { v -> app.repo.settings { it.copy(pauseMaxSec = v.coerceIn(2, 900)) } }
         }
+        NumberField("Блок: откликов за одно нажатие", s.batchSize, Modifier.fillMaxWidth()) { v -> app.repo.settings { it.copy(batchSize = v.coerceIn(1, 500)) } }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Откликаться на вакансии в других странах", Modifier.weight(1f))
             Switch(checked = s.relocationConfirm, onCheckedChange = { c -> app.repo.settings { it.copy(relocationConfirm = c) } })

@@ -35,6 +35,8 @@ data class Settings(
     val days: Int = SearchCollect.DEFAULT_DAYS,
     val maxCount: Int = SearchCollect.DEFAULT_MAX,
     val relocationConfirm: Boolean = false,
+    /** Сколько отмеченных вакансий обрабатывать за одно нажатие «Откликнуться». */
+    val batchSize: Int = 50,
     /** Пусто — используются селекторы из assets/hh_selectors.json. */
     val selectorsOverride: String = "",
 ) {

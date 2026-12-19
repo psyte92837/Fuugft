@@ -83,8 +83,11 @@ class Actions(private val app: App) {
         val resume = s.resume ?: throw StopException("Выберите резюме в «Настройках».")
         val letter = s.letterText.trim().takeIf { s.letterEnabled && it.isNotEmpty() }
         if (s.letterEnabled && letter == null) throw StopException("Включено сопроводительное письмо, но текст пустой. Заполните его в «Настройках».")
-        val items = d.list.filter { it.checked && it.status == null }
-        if (items.isEmpty()) throw StopException("Нет отмеченных вакансий.")
+        val allPending = d.list.filter { it.checked && it.status == null }
+        if (allPending.isEmpty()) throw StopException("Нет отмеченных вакансий.")
+        // Блоками: за одно нажатие — не больше batchSize, следующий блок — по следующему нажатию.
+        val items = allPending.take(s.batchSize.coerceIn(1, 500))
+        val leftAfter = allPending.size - items.size
         FileLog.w("APPLY", "=== старт откликов: ${items.size} вакансий; резюме «${resume.title}» (${resume.hash.take(6)}…); письмо: ${if (letter != null) "да, ${letter.length} симв." else "нет"}; " +
             "пауза ${s.pauseMinSec}-${s.pauseMaxSec} с; ${FileLog.deviceInfo(app)}")
         val controller = ApplyController(loader.webView(), repo.applyScript(), repo.selectorsJson())
@@ -131,8 +134,9 @@ class Actions(private val app: App) {
         } finally {
             controller.abort() // при «Остановить» прерываем сценарий на странице
         }
-        repo.log("Отклики: отправлено $sent, пропущено $skipped")
-        "Готово: отправлено $sent, пропущено $skipped."
+        repo.log("Отклики (блок ${items.size}): отправлено $sent, пропущено $skipped; осталось отмеченных $leftAfter")
+        "Блок готов: отправлено $sent, пропущено $skipped." +
+            if (leftAfter > 0) " Осталось отмеченных: $leftAfter — нажмите «Откликнуться» для следующих ${minOf(leftAfter, s.batchSize)}." else " Все отмеченные обработаны."
     }
 
     @Suppress("unused")

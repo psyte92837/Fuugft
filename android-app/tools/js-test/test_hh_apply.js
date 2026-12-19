@@ -74,6 +74,50 @@ const cases = [
     console.log(`${ok ? 'OK  ' : 'FAIL'} ${c.name}: ${r.status}${r.detail ? ' (' + r.detail + ')' : ''}${ok ? '' : ' state=' + JSON.stringify(state)}`);
     await ctx.close();
   }
+  // Мобильный сценарий: «Откликнуться» ведёт на отдельную страницу формы, после отправки — назад на вакансию.
+  // Сценарий перезапускается после каждой загрузки страницы (как ApplyController в приложении).
+  const navCases = [
+    { name: 'моб.: отдельная страница формы, письмо без data-qa, кнопка по тексту', expect: 'SENT', letter: 'Здравствуйте!', test: false },
+    { name: 'моб.: на странице формы тест → пропуск', expect: 'SKIPPED_TEST', letter: '', test: true },
+  ];
+  for (const c of navCases) {
+    const ctx = await b.newContext();
+    const p = await ctx.newPage();
+    const posts = [];
+    await p.exposeFunction('__hhPost', s => { if (process.env.DBG) console.log('   post:', s.slice(0, 120)); posts.push(JSON.parse(s)); });
+    await p.exposeFunction('__hhLog', m => { if (process.env.DBG) console.log('   js:', m); });
+    await p.addInitScript(() => { window.HhBridge = { post: s => window.__hhPost(s), log: s => window.__hhLog(s) }; });
+    let sent = null;
+    await p.route('**/*', async r => {
+      const u = new URL(r.request().url());
+      // Ответ на отправку формы — сразу страница «Вы откликнулись» (redirect из route не перехватывается).
+      if (r.request().method() === 'POST') { sent = r.request().postData(); return r.fulfill({ contentType: 'text/html; charset=utf-8', body: page('<div>Вы откликнулись</div><a href="/applicant/negotiations">Чат</a>') }); }
+      if (u.pathname === '/vacancy/1' && u.searchParams.get('done')) return r.fulfill({ contentType: 'text/html; charset=utf-8', body: page('<div>Вы откликнулись</div><a href="/applicant/negotiations">Чат</a>') });
+      if (u.pathname === '/vacancy/1') return r.fulfill({ contentType: 'text/html; charset=utf-8', body: page('<header><input type="text" name="text" placeholder="Поиск"><input type="checkbox" name="remember"></header><a data-qa="vacancy-response-link-top" href="/applicant/vacancy_response?vacancyId=1">Откликнуться</a><div data-qa="vacancy-response-question">Какой график?</div>') });
+      if (u.pathname === '/applicant/vacancy_response') return r.fulfill({ contentType: 'text/html; charset=utf-8', body: page(
+        '<header><input type="text" name="text"></header><form method="post" action="/applicant/vacancy_response?vacancyId=1">' +
+        '<label><input type="radio" name="resume_hash" value="aaa111aaa111aaa111aa" checked>Тестировщик</label>' +
+        '<label><input type="radio" name="resume_hash" value="bbb222bbb222bbb222bb">Android-разработчик</label>' +
+        (c.test ? '<div data-qa="task-body"><p>Вопрос работодателя</p><textarea name="task_1"></textarea></div>' : '') +
+        '<textarea name="letter"></textarea><button type="submit">Откликнуться</button></form>') });
+      return r.fulfill({ body: '' });
+    });
+    const cfgObj = JSON.parse(cfg);
+    const run = async (clicked) => p.evaluate(([s, cf, o]) => { eval(s); window.hhApply(cf, o); }, [script, cfgObj,
+      { mode: 'auto', resumeHash: 'bbb222bbb222bbb222bb', resumeTitle: 'Android-разработчик', letter: c.letter || undefined, relocation: 'skip', clickedApply: clicked, timeoutMs: 8000 }]).catch(() => {});
+    let clickedOnce = false;
+    p.on('load', () => { if (clickedOnce && !posts.length) run(true); });
+    await p.goto('https://hh.ru/vacancy/1');
+    clickedOnce = true;
+    await run(false);
+    for (let i = 0; i < 80 && !posts.length; i++) await p.waitForTimeout(250);
+    const r = posts[0] || { status: 'NO_RESULT' };
+    const ok = r.status === c.expect && (c.expect !== 'SENT' || (sent && sent.includes('resume_hash=bbb222') && sent.includes('letter=')));
+    if (!ok) fail++;
+    console.log(`${ok ? 'OK  ' : 'FAIL'} ${c.name}: ${r.status}${r.detail ? ' (' + r.detail + ')' : ''}${ok ? '' : ' sent=' + sent}`);
+    await ctx.close();
+  }
+
   await b.close();
   console.log(fail ? `${fail} FAILED` : 'all passed');
   process.exit(fail ? 1 : 0);

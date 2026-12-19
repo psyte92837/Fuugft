@@ -88,6 +88,7 @@ class Repo(private val context: Context) {
     fun settings(f: (Settings) -> Settings) = update { it.copy(settings = f(it.settings)) }
 
     fun log(msg: String) {
+        FileLog.w("EVENT", msg)
         val line = java.text.SimpleDateFormat("dd.MM HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "  " + msg
         update { it.copy(log = (it.log + line).takeLast(300)) }
     }

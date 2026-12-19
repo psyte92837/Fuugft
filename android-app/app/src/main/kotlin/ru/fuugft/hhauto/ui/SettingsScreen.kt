@@ -113,6 +113,8 @@ fun SettingsScreen(app: App, openSearch: () -> Unit) {
             app.jobs.toast("Вы вышли из hh.ru в приложении")
         }) { Text("Выйти из hh.ru") }
 
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        TextButton(onClick = { shareLogs(ctx) }) { Text("Выгрузить логи") }
         TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Скрыть дополнительно" else "Дополнительно: селекторы hh.ru") }
         if (advanced) {
             Text("Если hh.ru поменял разметку, вставьте исправленный JSON (формат как assets/hh_selectors.json). Пусто — встроенные.", style = MaterialTheme.typography.bodySmall)

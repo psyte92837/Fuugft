@@ -17,6 +17,8 @@ data class ApplyOutcome(
     val url: String = "",
     /** Видимые data-qa на экране — для диагностики при UNKNOWN. */
     val dataQa: List<String> = emptyList(),
+    /** JSON-снимок страницы (кнопки, поля, HTML формы) — только для лог-файла. */
+    val snapshot: String = "",
 ) {
     companion object {
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -32,6 +34,7 @@ data class ApplyOutcome(
         "EXTERNAL" -> ApplyStatus.EXTERNAL
         "CAPTCHA" -> ApplyStatus.CAPTCHA
         "CANCELLED" -> ApplyStatus.CANCELLED
+        "LOGIN" -> ApplyStatus.LOGIN
         else -> ApplyStatus.FAILED
     }
 }

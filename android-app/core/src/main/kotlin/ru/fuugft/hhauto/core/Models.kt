@@ -57,6 +57,7 @@ enum class ApplyStatus {
     CAPTCHA,
     FAILED,
     CANCELLED,
+    LOGIN,
 }
 
 fun ApplyStatus.ru(): String = when (this) {
@@ -69,6 +70,7 @@ fun ApplyStatus.ru(): String = when (this) {
     ApplyStatus.CAPTCHA -> "капча — остановлено"
     ApplyStatus.FAILED -> "пропущено: ошибка"
     ApplyStatus.CANCELLED -> "остановлено"
+    ApplyStatus.LOGIN -> "нет входа в hh.ru"
 }
 
 /** Запись журнала откликов. */

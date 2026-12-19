@@ -100,6 +100,7 @@ class WebLoader(private val context: Context, private val debug: Boolean) {
             }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = false
         }
+        ru.fuugft.hhauto.data.FileLog.w("LOAD", "открываю $url")
         w.loadUrl(url)
         val finalUrl = withTimeoutOrNull(timeoutMs) { finished.await() } ?: return@withContext LoadResult(w.url ?: url, null)
         // Состояние рендерится сервером, но дадим странице мгновение на гидрацию.
@@ -114,6 +115,7 @@ class WebLoader(private val context: Context, private val debug: Boolean) {
             if (!empty || System.currentTimeMillis() >= end) break
             delay(700)
         }
+        ru.fuugft.hhauto.data.FileLog.w("LOAD", "загружено ${w.url ?: finalUrl}; результат ${value?.length ?: 0} симв.")
         LoadResult(w.url ?: finalUrl, value)
     }
 

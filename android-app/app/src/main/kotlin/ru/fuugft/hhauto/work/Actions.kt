@@ -13,6 +13,7 @@ import ru.fuugft.hhauto.core.Resume
 import ru.fuugft.hhauto.core.SearchCollect
 import ru.fuugft.hhauto.core.Vacancy
 import ru.fuugft.hhauto.core.ru
+import ru.fuugft.hhauto.data.FileLog
 import ru.fuugft.hhauto.data.Item
 import ru.fuugft.hhauto.data.StopException
 import ru.fuugft.hhauto.web.ApplyController
@@ -42,7 +43,8 @@ class Actions(private val app: App) {
             val r = loader.load(SearchCollect.pageUrl(searchUrl!!, page), HhParser.EXTRACT_STATE_JS)
             if (r.isCaptcha) throw StopException("hh.ru просит подтвердить, что вы не робот. Пройдите проверку во вкладке «Поиск» и повторите.")
             val parsed = r.value?.let { HhParser.parseSearch(it, now()) }
-                ?: throw StopException("Не удалось прочитать выдачу hh.ru (${r.finalUrl}).")
+                ?: throw StopException("Не удалось прочитать выдачу hh.ru (${r.finalUrl}).").also { FileLog.w("COLLECT", "нет данных выдачи на ${r.finalUrl}") }
+            FileLog.w("COLLECT", "страница ${page + 1}: ${r.finalUrl}; вакансий ${parsed.vacancies.size}; всего по поиску ${parsed.total}")
             all += parsed.vacancies
             if (!SearchCollect.needMore(parsed.vacancies, SearchCollect.filter(all, now(), s.days, s.maxCount).size, now(), s.days, s.maxCount)) break
             page++
@@ -83,6 +85,8 @@ class Actions(private val app: App) {
         if (s.letterEnabled && letter == null) throw StopException("Включено сопроводительное письмо, но текст пустой. Заполните его в «Настройках».")
         val items = d.list.filter { it.checked && it.status == null }
         if (items.isEmpty()) throw StopException("Нет отмеченных вакансий.")
+        FileLog.w("APPLY", "=== старт откликов: ${items.size} вакансий; резюме «${resume.title}» (${resume.hash.take(6)}…); письмо: ${if (letter != null) "да, ${letter.length} симв." else "нет"}; " +
+            "пауза ${s.pauseMinSec}-${s.pauseMaxSec} с; ${FileLog.deviceInfo(app)}")
         val controller = ApplyController(loader.webView(), repo.applyScript(), repo.selectorsJson())
         var sent = 0
         var skipped = 0
@@ -92,6 +96,7 @@ class Actions(private val app: App) {
             val v = item.vacancy
             progress("Отклик ${i + 1}/${items.size}: ${v.name}\nОтправлено $sent · пропущено $skipped")
             val pre = willSkip(v, letter != null)
+            FileLog.w("APPLY", "--- ${i + 1}/${items.size} ${v.url} «${v.name}» / ${v.company}; тест=${v.userTestPresent}, письмо обязательно=${v.letterRequired}" + (pre?.let { " → пропуск без открытия: $it" } ?: ""))
             val (status, detail) = if (pre != null) {
                 pre to null
             } else {
@@ -99,6 +104,8 @@ class Actions(private val app: App) {
                     auto = true, resumeHash = resume.hash, resumeTitle = resume.title, letter = letter,
                     letterRequired = v.letterRequired, relocationConfirm = s.relocationConfirm,
                 ))
+                FileLog.w("APPLY", "результат ${o.status}: ${o.detail}; письмо вставлено=${o.letterFilled}; резюме выбрано=${o.resumeSelected}; url=${o.url}")
+                if (o.snapshot.isNotBlank()) FileLog.w("SNAPSHOT", o.snapshot)
                 o.toStatus() to listOf(o.detail, if (o.dataQa.isNotEmpty()) "data-qa: " + o.dataQa.take(20).joinToString() else "")
                     .filter { it.isNotBlank() }.joinToString("; ").ifBlank { null }
             }
@@ -106,6 +113,7 @@ class Actions(private val app: App) {
                 throw StopException("hh.ru просит подтвердить, что вы не робот. Откройте «Поиск», пройдите проверку и снова нажмите «Откликнуться» — продолжится с оставшихся. Отправлено: $sent.")
             }
             if (status == ApplyStatus.CANCELLED) break
+            if (status == ApplyStatus.LOGIN) throw StopException("hh.ru просит войти в аккаунт. Войдите во вкладке «Поиск» и запустите снова. Отправлено: $sent.")
             repo.record(Application(v.id, v.name, v.company, resume.hash, status, detail, letter != null && status == ApplyStatus.SENT, now()))
             if (status == ApplyStatus.SENT) sent++ else skipped++
             if (status == ApplyStatus.FAILED) {

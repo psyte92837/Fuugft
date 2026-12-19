@@ -18,7 +18,9 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ru.fuugft.hhauto.data.FileLog.init(this)
         repo = Repo(this)
+        ru.fuugft.hhauto.data.FileLog.w("APP", "запуск: " + ru.fuugft.hhauto.data.FileLog.deviceInfo(this))
         HhWorkService.createChannels(this)
     }
 }

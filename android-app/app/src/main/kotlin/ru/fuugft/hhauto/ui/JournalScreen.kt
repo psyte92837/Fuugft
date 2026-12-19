@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -55,7 +56,8 @@ fun JournalScreen(app: App) {
                     type = "text/csv"; putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }, "Экспорт журнала"))
             }, enabled = d.journal.isNotEmpty()) { Text("Экспорт CSV") }
-            TextButton(onClick = { app.repo.update { it.copy(journal = emptyList(), log = emptyList()) } }) { Text("Очистить") }
+            Button(onClick = { shareLogs(ctx) }) { Text("Выгрузить логи") }
+            TextButton(onClick = { app.repo.update { it.copy(journal = emptyList(), log = emptyList()) }; ru.fuugft.hhauto.data.FileLog.clear() }) { Text("Очистить") }
         }
         HorizontalDivider()
         LazyColumn(Modifier.fillMaxSize()) {
@@ -77,4 +79,15 @@ fun JournalScreen(app: App) {
             }
         }
     }
+}
+
+
+/** Отправить файл логов (Telegram, почта, «Сохранить в файлы» и т.п.). */
+fun shareLogs(ctx: android.content.Context) {
+    val f = ru.fuugft.hhauto.data.FileLog.export(ctx)
+    val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"; putExtra(Intent.EXTRA_STREAM, uri); putExtra(Intent.EXTRA_SUBJECT, f.name)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }, "Выгрузить логи"))
 }

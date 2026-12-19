@@ -39,10 +39,12 @@ class Jobs(private val app: App) {
         _busy.value = label
         if (background) HhWorkService.start(app)
         app.repo.log("Старт: $label")
+        ru.fuugft.hhauto.data.FileLog.w("JOB", "старт: $label (фон: $background)")
         job = scope.launch {
             try {
                 val res = block { p -> _busy.value = p }
                 lastResult = res ?: "$label — готово"
+                ru.fuugft.hhauto.data.FileLog.w("JOB", "готово: $label — $lastResult")
                 res?.let { toast(it) }
             } catch (e: StopException) {
                 lastResult = "Стоп: ${e.message}"
@@ -51,6 +53,7 @@ class Jobs(private val app: App) {
                 lastResult = "Остановлено"
                 app.repo.log("Остановлено: $label")
             } catch (e: Exception) {
+                ru.fuugft.hhauto.data.FileLog.w("JOB", "исключение в $label: ${android.util.Log.getStackTraceString(e)}")
                 lastResult = "Ошибка: ${e.message}"
                 toast("Ошибка: ${e.message}"); app.repo.log("Ошибка: $e")
             } finally {

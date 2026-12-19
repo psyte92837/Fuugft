@@ -87,6 +87,21 @@ class MainVm(val app: App) : ViewModel() {
         app.pipeline.letter(v, e)
     }
 
+    fun hasApiKey(): Boolean = repo.apiKey(data.value.settings.llm.provider.name).isNotBlank()
+
+    /** Быстрый старт: профиль «удалённо» по названию первого резюме. */
+    fun createProfileFromResumes() {
+        val d = data.value
+        val r = d.resumes.firstOrNull { it.title.isNotBlank() } ?: run { toast("Сначала загрузите резюме"); return }
+        val title = r.title.substringBefore(',').substringBefore('(').trim().take(60)
+        val p = SearchProfile(
+            id = java.util.UUID.randomUUID().toString(), name = title, text = title,
+            workFormat = "REMOTE", resumeHashes = d.resumes.map { it.hash },
+        )
+        repo.update { it.copy(profiles = it.profiles + p) }
+        toast("Создан профиль «$title» (удалённо, порог 70). Его можно изменить во вкладке «Профили».")
+    }
+
     fun skip(v: Vacancy, reason: String = "пропущено вручную") {
         repo.addApplication(Application(v.id, null, ApplyStatus.SKIPPED_BY_USER, reason = reason, at = System.currentTimeMillis() / 1000))
     }

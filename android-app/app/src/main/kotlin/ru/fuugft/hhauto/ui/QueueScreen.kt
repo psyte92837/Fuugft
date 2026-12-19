@@ -42,11 +42,18 @@ fun QueueScreen(vm: MainVm, openSession: () -> Unit, openAccount: () -> Unit) {
             Button(onClick = { vm.collectAll() }, enabled = busy == null, modifier = Modifier.weight(1f)) { Text("Собрать и оценить") }
             Button(onClick = openSession, enabled = items.isNotEmpty() && busy == null, modifier = Modifier.weight(1f)) { Text("Откликаться (${items.size})") }
         }
-        if (d.resumes.isEmpty() || d.profiles.isEmpty()) {
+        val keyOk = vm.hasApiKey()
+        val loginOk = d.settings.hhLoggedIn
+        val resumesOk = d.resumes.any { it.text.isNotBlank() }
+        val profileOk = d.profiles.any { it.enabled }
+        if (!(keyOk && loginOk && resumesOk && profileOk)) {
             InfoCard {
-                Text("С чего начать", fontWeight = FontWeight.SemiBold)
-                Text("1. Настройки → ключ Gemini (или другой модели).\n2. Аккаунт → войдите в hh.ru.\n3. Резюме → «Загрузить с hh.ru».\n4. Профили → добавьте поисковый профиль.\n5. Здесь → «Собрать и оценить».")
-                TextButton(onClick = openAccount) { Text("Войти в hh.ru") }
+                Text("Подготовка — осталось ${listOf(keyOk, loginOk, resumesOk, profileOk).count { !it }} шаг(а)", fontWeight = FontWeight.SemiBold)
+                StepRow(keyOk, "Ключ ИИ", "Настройки → Модель ИИ → ключ → «Сохранить»", null, null)
+                StepRow(loginOk, "Вход в hh.ru", "Войдите, затем нажмите «Готово»", "Войти", openAccount)
+                StepRow(resumesOk, "Резюме (${d.resumes.size})", "Загрузить список и текст резюме с hh.ru", "Загрузить", { vm.importResumes() }.takeIf { busy == null })
+                StepRow(profileOk, "Поисковый профиль", "Что искать: запрос, удалёнка, опыт, порог", "Создать", { vm.createProfileFromResumes() }.takeIf { resumesOk })
+                Text("Затем нажмите «Собрать и оценить» вверху.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
             }
         }
         if (items.isEmpty() && d.resumes.isNotEmpty() && d.profiles.isNotEmpty()) {
@@ -93,5 +100,18 @@ fun QueueScreen(vm: MainVm, openSession: () -> Unit, openAccount: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { letterFor = null }) { Text("Закрыть") } },
         )
+    }
+}
+
+
+@Composable
+private fun StepRow(done: Boolean, title: String, hint: String, action: String?, onAction: (() -> Unit)?) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text(if (done) "✅" else "⬜", Modifier.padding(end = 8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            if (!done) Text(hint, style = MaterialTheme.typography.bodySmall)
+        }
+        if (!done && action != null) OutlinedButton(onClick = { onAction?.invoke() }, enabled = onAction != null) { Text(action) }
     }
 }

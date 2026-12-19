@@ -59,7 +59,27 @@ class WebLoader(private val context: Context, private val debug: Boolean) {
         web = it
     }
 
-    suspend fun load(url: String, js: String, timeoutMs: Long = 35_000): LoadResult = withContext(Dispatchers.Main) {
+    /**
+     * Скрытый WebView держим прикреплённым к окну активности (1×1 px, прозрачный): у полностью
+     * откреплённого WebView некоторые версии Android приостанавливают таймеры и рендер страницы.
+     */
+    fun attach(activity: android.app.Activity) {
+        val w = ensure()
+        (w.parent as? android.view.ViewGroup)?.removeView(w)
+        val rootView = activity.findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
+        w.alpha = 0f
+        rootView.addView(w, 0, android.view.ViewGroup.LayoutParams(1, 1))
+    }
+
+    fun detach() {
+        web?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+    }
+
+    /**
+     * Загрузить страницу и выполнить js. Если waitMs > 0 — повторять js, пока он не вернёт
+     * непустой результат (для страниц, которые дорисовываются скриптами после загрузки).
+     */
+    suspend fun load(url: String, js: String, timeoutMs: Long = 35_000, waitMs: Long = 0): LoadResult = withContext(Dispatchers.Main) {
         val w = ensure()
         val finished = CompletableDeferred<String>()
         w.webViewClient = object : WebViewClient() {
@@ -73,10 +93,17 @@ class WebLoader(private val context: Context, private val debug: Boolean) {
         val finalUrl = withTimeoutOrNull(timeoutMs) { finished.await() } ?: return@withContext LoadResult(w.url ?: url, null)
         // Состояние рендерится сервером, но дадим странице мгновение на гидрацию.
         delay(400)
-        val res = CompletableDeferred<String?>()
-        w.evaluateJavascript(js) { res.complete(it) }
-        val value = withTimeoutOrNull(10_000) { res.await() }
-        LoadResult(w.url ?: finalUrl, decodeJsResult(value))
+        val end = System.currentTimeMillis() + waitMs
+        var value: String?
+        while (true) {
+            val res = CompletableDeferred<String?>()
+            w.evaluateJavascript(js) { res.complete(it) }
+            value = decodeJsResult(withTimeoutOrNull(10_000) { res.await() })
+            val empty = value.isNullOrBlank() || value == "[]" || value.length < 3
+            if (!empty || System.currentTimeMillis() >= end) break
+            delay(700)
+        }
+        LoadResult(w.url ?: finalUrl, value)
     }
 
     fun destroy() {

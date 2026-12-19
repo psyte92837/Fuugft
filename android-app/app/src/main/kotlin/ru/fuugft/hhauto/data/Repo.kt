@@ -43,6 +43,8 @@ data class Settings(
     val maxEvaluatePerRun: Int = 30,
     /** Пусто — используются селекторы из assets/hh_selectors.json. */
     val selectorsOverride: String = "",
+    /** Вход в hh.ru подтверждён на экране «Аккаунт». */
+    val hhLoggedIn: Boolean = false,
 )
 
 @Serializable

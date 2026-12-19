@@ -142,19 +142,22 @@ class Pipeline(private val repo: Repo, private val loader: WebLoader) {
     /** Загрузка списка резюме и их текста со страниц hh.ru (нужен вход в аккаунт). */
     suspend fun importResumes(progress: (String) -> Unit): Int {
         progress("Открываю список резюме")
-        val r = loader.load("https://hh.ru/applicant/resumes", WebLoader.RESUMES_JS)
+        val r = loader.load("https://hh.ru/applicant/resumes", WebLoader.RESUMES_JS, waitMs = 12_000)
         if (r.isLogin) throw StopException("Нет входа в hh.ru. Войдите во вкладке «Аккаунт».")
         val list = r.value?.let { runCatching { kotlinx.serialization.json.Json.parseToJsonElement(it) }.getOrNull() }
-            as? kotlinx.serialization.json.JsonArray ?: throw StopException("Не удалось прочитать список резюме")
+            as? kotlinx.serialization.json.JsonArray ?: throw StopException("Не удалось прочитать список резюме (${r.finalUrl})")
         val pairs = list.mapNotNull { el ->
             val o = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
             val h = (o["h"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
             h to ((o["t"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "Резюме")
         }
+        if (pairs.isEmpty()) throw StopException(
+            "На странице «Мои резюме» не найдено ни одного резюме (${r.finalUrl}). " +
+                "Проверьте вход во вкладке «Аккаунт» или добавьте резюме вручную во вкладке «Резюме».")
         val out = mutableListOf<Resume>()
         for ((i, pr) in pairs.withIndex()) {
             progress("Резюме ${i + 1}/${pairs.size}: ${pr.second}")
-            val t = loader.load("https://hh.ru/resume/${pr.first}", WebLoader.RESUME_TEXT_JS)
+            val t = loader.load("https://hh.ru/resume/${pr.first}", WebLoader.RESUME_TEXT_JS, waitMs = 8_000)
             out += Resume(pr.first, pr.second.ifBlank { "Резюме" }, t.value.orEmpty(), now())
             delay(Random.nextLong(1500, 3000))
         }

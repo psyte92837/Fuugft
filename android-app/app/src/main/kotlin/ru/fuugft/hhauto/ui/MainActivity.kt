@@ -50,10 +50,16 @@ private val HhColors = lightColorScheme(
 )
 
 class MainActivity : ComponentActivity() {
+    override fun onDestroy() {
+        (application as App).loader.detach()
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as App
+        app.loader.attach(this)
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T = MainVm(app) as T
@@ -77,7 +83,11 @@ fun Root(vm: MainVm) {
     if (full != FullScreen.NONE) {
         BackHandler { full = FullScreen.NONE }
         when (full) {
-            FullScreen.ACCOUNT -> AccountScreen(vm) { full = FullScreen.NONE }
+            FullScreen.ACCOUNT -> AccountScreen(vm) { loggedIn ->
+                full = FullScreen.NONE
+                // После входа сразу загружаем резюме, если их ещё нет.
+                if (loggedIn && vm.data.value.resumes.isEmpty()) vm.importResumes()
+            }
             FullScreen.SESSION -> SessionScreen(vm) { full = FullScreen.NONE }
             else -> {}
         }

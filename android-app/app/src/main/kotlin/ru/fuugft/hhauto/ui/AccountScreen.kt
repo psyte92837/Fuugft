@@ -29,7 +29,7 @@ import ru.fuugft.hhauto.web.setupForHh
 
 /** Вход в hh.ru: пользователь сам вводит логин/пароль/код в обычной странице hh.ru. Пароль приложение не видит. */
 @Composable
-fun AccountScreen(vm: MainVm, onClose: () -> Unit) {
+fun AccountScreen(vm: MainVm, onClose: (loggedIn: Boolean) -> Unit) {
     val ctx = LocalContext.current
     var url by remember { mutableStateOf("") }
     val web = remember {
@@ -37,12 +37,17 @@ fun AccountScreen(vm: MainVm, onClose: () -> Unit) {
             setupForHh(BuildConfig.DEBUG)
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, u: String) { url = u; CookieManager.getInstance().flush() }
+                // hh.ru может менять адрес без перезагрузки страницы (SPA) — ловим и это.
+                override fun doUpdateVisitedHistory(view: WebView, u: String, isReload: Boolean) { url = u }
             }
             loadUrl("https://hh.ru/account/login?backurl=%2Fapplicant%2Fresumes")
         }
     }
     DisposableEffect(Unit) { onDispose { CookieManager.getInstance().flush(); web.destroy() } }
     val loggedIn = url.contains("/applicant/") && !url.contains("/account/login")
+    androidx.compose.runtime.LaunchedEffect(loggedIn) {
+        if (loggedIn) vm.repo.update { it.copy(settings = it.settings.copy(hhLoggedIn = true)) }
+    }
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Column(Modifier.padding(10.dp)) {
@@ -51,9 +56,10 @@ fun AccountScreen(vm: MainVm, onClose: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onClose) { Text("Готово") }
+                Button(onClick = { onClose(loggedIn) }) { Text("Готово") }
                 OutlinedButton(onClick = { web.loadUrl("https://hh.ru/applicant/resumes") }) { Text("Мои резюме") }
                 TextButton(onClick = {
+                    vm.repo.update { it.copy(settings = it.settings.copy(hhLoggedIn = false)) }
                     CookieManager.getInstance().removeAllCookies(null)
                     CookieManager.getInstance().flush()
                     web.loadUrl("https://hh.ru/account/login")

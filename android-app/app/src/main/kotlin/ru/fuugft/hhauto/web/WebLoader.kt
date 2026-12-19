@@ -1,0 +1,94 @@
+package ru.fuugft.hhauto.web
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+data class LoadResult(val finalUrl: String, val value: String?) {
+    val isLogin get() = finalUrl.contains("/account/login") || finalUrl.contains("/account/signup")
+    val isCaptcha get() = Regex("/captcha|/checkpoint|/nocaptcha", RegexOption.IGNORE_CASE).containsMatchIn(finalUrl)
+}
+
+/** Расшифровка результата evaluateJavascript: строка приходит JSON-кодированной ("\"...\"" или "null"). */
+fun decodeJsResult(raw: String?): String? {
+    if (raw == null || raw == "null") return null
+    return runCatching {
+        when (val el = Json.parseToJsonElement(raw)) {
+            is JsonNull -> null
+            is JsonPrimitive -> el.contentOrNull
+            else -> el.toString()
+        }
+    }.getOrNull()
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+fun WebView.setupForHh(debug: Boolean) {
+    settings.javaScriptEnabled = true
+    settings.domStorageEnabled = true
+    settings.loadsImagesAutomatically = true
+    // Обычный User-Agent системного WebView — НЕ подменяем.
+    CookieManager.getInstance().setAcceptCookie(true)
+    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+    WebView.setWebContentsDebuggingEnabled(debug)
+}
+
+/**
+ * Невидимый WebView для чтения страниц hh.ru (выдача, вакансия, список резюме) с cookies пользователя.
+ * Работает только на главном потоке; вызывать из корутины.
+ */
+class WebLoader(private val context: Context, private val debug: Boolean) {
+    private var web: WebView? = null
+
+    private fun ensure(): WebView = web ?: WebView(context.applicationContext).also {
+        it.setupForHh(debug)
+        it.settings.loadsImagesAutomatically = false
+        it.layout(0, 0, 1080, 2200)
+        web = it
+    }
+
+    suspend fun load(url: String, js: String, timeoutMs: Long = 35_000): LoadResult = withContext(Dispatchers.Main) {
+        val w = ensure()
+        val finished = CompletableDeferred<String>()
+        w.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {}
+            override fun onPageFinished(view: WebView, url: String) {
+                if (!finished.isCompleted) finished.complete(url)
+            }
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = false
+        }
+        w.loadUrl(url)
+        val finalUrl = withTimeoutOrNull(timeoutMs) { finished.await() } ?: return@withContext LoadResult(w.url ?: url, null)
+        // Состояние рендерится сервером, но дадим странице мгновение на гидрацию.
+        delay(400)
+        val res = CompletableDeferred<String?>()
+        w.evaluateJavascript(js) { res.complete(it) }
+        val value = withTimeoutOrNull(10_000) { res.await() }
+        LoadResult(w.url ?: finalUrl, decodeJsResult(value))
+    }
+
+    fun destroy() {
+        web?.destroy()
+        web = null
+    }
+
+    companion object {
+        /** Список резюме со страницы /applicant/resumes: [{h: hash, t: title}]. */
+        const val RESUMES_JS = """(function(){var m={};document.querySelectorAll('a[href*="/resume/"]').forEach(function(a){var x=(a.getAttribute('href')||'').match(/\/resume\/([0-9a-f]{16,})/);if(!x)return;var t=(a.innerText||'').trim().split('\n')[0];if(!m[x[1]]||(t.length>m[x[1]].length&&t.length<120))m[x[1]]=t;});return JSON.stringify(Object.keys(m).map(function(h){return {h:h,t:m[h]};}));})()"""
+
+        /** Текст резюме со страницы /resume/<hash>. */
+        const val RESUME_TEXT_JS = """(function(){var r=document.querySelector('[data-qa="resume-block-title-position"]');var el=document.querySelector('main')||document.querySelector('.resume-applicant')||document.body;return (el.innerText||'').replace(/\n{3,}/g,'\n\n').slice(0,12000);})()"""
+    }
+}

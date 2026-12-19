@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "checked": "2026-12-19",
+  "note": "live = проверено на hh.ru без входа; остальное — из открытых проектов автооткликов (KOJIEHO/hh-auto-apply, tgeruzov/hh-apply-assistant, konard/hh-job-application-automation, plotoh/job_helper). Окно отклика проверьте в chrome://inspect на своём аккаунте.",
+  "applyButton": [
+    "[data-qa=\"vacancy-response-link-top\"]",
+    "[data-qa=\"vacancy-response-link-bottom\"]"
+  ],
+  "popup": [
+    "[data-qa=\"vacancy-response-popup-form\"]",
+    "form[name=\"vacancy_response\"]",
+    "[data-qa=\"bottom-sheet-content\"]",
+    "[role=\"dialog\"]"
+  ],
+  "resumeSelector": [
+    "[data-qa=\"resume-selector\"]"
+  ],
+  "letterToggle": [
+    "[data-qa=\"add-cover-letter\"]",
+    "[data-qa=\"vacancy-response-letter-toggle\"]"
+  ],
+  "letterField": [
+    "textarea[data-qa=\"vacancy-response-popup-form-letter-input\"]",
+    "textarea[data-qa=\"vacancy-response-form-letter-input\"]",
+    "textarea[data-qa=\"vacancy-response-letter\"]"
+  ],
+  "submit": [
+    "[data-qa=\"vacancy-response-submit-popup\"]",
+    "button[data-qa=\"vacancy-response-letter-submit\"]"
+  ],
+  "attachLetterAfter": [
+    "[data-qa=\"responded-success-attach-cover-letter\"]",
+    "[data-qa=\"responded-success-attach-cover-letter-text\"]"
+  ],
+  "letterSubmit": [
+    "[data-qa=\"vacancy-response-letter-submit\"]"
+  ],
+  "relocation": [
+    "[data-qa=\"relocation-warning-title\"]",
+    "[data-qa=\"relocation-warning\"]"
+  ],
+  "relocationConfirm": [
+    "[data-qa=\"relocation-warning-confirm\"]",
+    "[data-qa=\"relocation-warning-submit\"]"
+  ],
+  "relocationConfirmText": "^вс[её]\\s*равно",
+  "success": [
+    "[data-qa=\"vacancy-response-success-standard-notification\"]",
+    "[data-qa=\"vacancy-response-success\"]",
+    "[data-qa=\"vacancy-response-success-notification\"]"
+  ],
+  "successText": "вы откликнулись|отклик отправлен|резюме доставлено|отклик успешно отправлен",
+  "already": [
+    "[data-qa=\"already-responded-text\"]",
+    "[data-qa=\"vacancy-response-link-view-topic\"]"
+  ],
+  "alreadyText": "вы уже откликались|вы откликнулись",
+  "errors": [
+    "[data-qa-popup-error-code]",
+    "[data-qa=\"vacancy-response-error-notification\"]",
+    "div[data-qa=\"vacancy-response-error\"]"
+  ],
+  "test": [
+    "[data-qa=\"employer-asking-for-test\"]",
+    "[data-qa=\"task-question\"]",
+    "[data-qa=\"task-body\"]",
+    "[data-qa=\"test-description\"]",
+    "[data-qa-popup-error-code=\"test-required\"]"
+  ],
+  "testText": "необходимо\\s+пройти\\s+тест|тестовое\\s+задание|ответьте\\s+на\\s+(следующие\\s+)?вопрос|анкета\\s+работодателя|пройти\\s+опрос|пройдите\\s+тест",
+  "captcha": [
+    "img[data-qa=\"account-captcha-picture\"]",
+    "iframe[src*=\"captcha\" i]",
+    "[data-qa*=\"captcha\" i]",
+    ".smart-captcha"
+  ],
+  "captchaUrl": "/captcha|/checkpoint|/nocaptcha",
+  "captchaText": "подтвердите, что вы не робот|вы не робот|введите символы с картинки",
+  "close": [
+    "[data-qa=\"vacancy-response-popup-close\"]",
+    "[data-qa=\"response-popup-close\"]",
+    "[data-qa=\"modal-close\"]",
+    "button[aria-label*=\"закрыть\" i]"
+  ],
+  "externalAlert": [
+    "[data-qa=\"vacancy-response-link-advertising-cancel\"]"
+  ]
+}

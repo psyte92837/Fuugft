@@ -1,0 +1,122 @@
+package ru.fuugft.hhauto.web
+
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import ru.fuugft.hhauto.core.ApplyOutcome
+
+/**
+ * Управляет ВИДИМЫМ WebView сеанса откликов: открывает вакансию и запускает assets/hh_apply.js.
+ * Если страница сменилась посреди сценария (переход на отдельную форму отклика), сценарий
+ * перезапускается на новой странице с clickedApply=true — повторного нажатия «Откликнуться» нет.
+ */
+class ApplyController(
+    private val web: WebView,
+    private val script: String,
+    private val selectorsJson: String,
+) {
+    data class Params(
+        val auto: Boolean,
+        val resumeHash: String?,
+        val resumeTitle: String?,
+        val letter: String?,
+        val letterRequired: Boolean,
+        val relocationConfirm: Boolean,
+    )
+
+    private var pending: CompletableDeferred<ApplyOutcome>? = null
+    private var pageFinished: CompletableDeferred<String>? = null
+    private var active: Params? = null
+    private var clickedOnce = false
+
+    init {
+        web.addJavascriptInterface(Bridge(), "HhBridge")
+        web.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                pageFinished?.let { if (!it.isCompleted) it.complete(url) }
+                val p = active
+                if (p != null && pending?.isCompleted == false && clickedOnce) {
+                    // Страница сменилась во время сценария — продолжаем на новой странице.
+                    if (!url.contains("hh.ru")) {
+                        pending?.complete(ApplyOutcome("EXTERNAL", detail = url, url = url))
+                    } else {
+                        inject(p, clicked = true)
+                    }
+                }
+            }
+        }
+    }
+
+    inner class Bridge {
+        @JavascriptInterface
+        fun post(json: String) {
+            val o = ApplyOutcome.parse(json)
+            web.post { pending?.let { if (!it.isCompleted) it.complete(o) } }
+        }
+    }
+
+    private fun inject(p: Params, clicked: Boolean) {
+        val opts = buildJsonObject {
+            put("mode", if (p.auto) "auto" else "onetap")
+            p.resumeHash?.let { put("resumeHash", it) }
+            p.resumeTitle?.let { put("resumeTitle", it) }
+            p.letter?.let { put("letter", it) }
+            put("letterRequired", p.letterRequired)
+            put("relocation", if (p.relocationConfirm) "confirm" else "skip")
+            put("clickedApply", clicked)
+            put("timeoutMs", 45000)
+        }
+        // Сценарий ставится один раз на страницу (флаг __hhApplyInstalled), затем запускается.
+        web.evaluateJavascript(script + "\n;window.hhApply($selectorsJson, $opts); void 0;", null)
+        clickedOnce = true
+    }
+
+    /** Открыть вакансию и выполнить сценарий. Возвращает итог (READY в режиме «один тап»). */
+    suspend fun run(vacancyUrl: String, p: Params): ApplyOutcome {
+        active = p
+        clickedOnce = false
+        val loaded = CompletableDeferred<String>()
+        pageFinished = loaded
+        web.loadUrl(vacancyUrl)
+        val url = withTimeoutOrNull(35_000) { loaded.await() }
+            ?: return ApplyOutcome("UNKNOWN", detail = "страница вакансии не загрузилась").also { active = null }
+        pageFinished = null
+        delay(800)
+        val result = CompletableDeferred<ApplyOutcome>()
+        pending = result
+        inject(p, clicked = false)
+        val o = withTimeoutOrNull(90_000) { result.await() }
+            ?: ApplyOutcome("UNKNOWN", detail = "нет ответа сценария", url = url)
+        active = null
+        pending = null
+        return o
+    }
+
+    /** Немедленно прервать сценарий на странице (кнопка «Стоп»). */
+    fun abort() {
+        active = null
+        web.evaluateJavascript("window.__hhAbort = true; void 0;", null)
+        pending?.let { if (!it.isCompleted) it.complete(ApplyOutcome("CANCELLED")) }
+    }
+
+    /** Для «один тап»: ждём, пока пользователь сам нажмёт «Отправить». */
+    suspend fun waitUserSubmit(timeoutMs: Long, cancelled: () -> Boolean): ApplyOutcome {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end && !cancelled()) {
+            val r = CompletableDeferred<String?>()
+            web.evaluateJavascript(script + "\n;window.hhCheck($selectorsJson)") { r.complete(it) }
+            val s = decodeJsResult(withTimeoutOrNull(5000) { r.await() })
+            if (s != null) {
+                val o = ApplyOutcome.parse(s)
+                if (o.status != "WAITING") return o
+            }
+            delay(1500)
+        }
+        return ApplyOutcome(if (cancelled()) "CANCELLED" else "TIMEOUT")
+    }
+}

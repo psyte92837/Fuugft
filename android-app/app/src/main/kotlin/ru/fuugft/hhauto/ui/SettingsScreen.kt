@@ -28,6 +28,7 @@ import kotlinx.serialization.json.Json
 import ru.fuugft.hhauto.BuildConfig
 import ru.fuugft.hhauto.core.Limits
 import ru.fuugft.hhauto.core.Prompts
+import ru.fuugft.hhauto.core.llm.GeminiClient
 import ru.fuugft.hhauto.core.llm.ProviderType
 import ru.fuugft.hhauto.core.llm.maskKey
 
@@ -48,6 +49,7 @@ fun SettingsScreen(vm: MainVm, openAccount: () -> Unit) {
     var key by remember(provider) { mutableStateOf("") }
     val savedKey = vm.repo.apiKey(provider.name)
     var checkResult by remember { mutableStateOf<String?>(null) }
+    var models by remember(provider) { mutableStateOf<List<String>>(emptyList()) }
     var confirmAuto by remember { mutableStateOf(false) }
     var selectors by remember(d.settings.selectorsOverride) { mutableStateOf(d.settings.selectorsOverride) }
 
@@ -59,10 +61,10 @@ fun SettingsScreen(vm: MainVm, openAccount: () -> Unit) {
 
         SectionTitle("Модель ИИ")
         Chips(listOf(ProviderType.GEMINI to "Google Gemini", ProviderType.OPENAI_COMPAT to "OpenAI-совместимый"), provider) {
-            s = s.copy(llm = s.llm.copy(provider = it, model = "")); save()
+            s = s.copy(llm = s.llm.copy(provider = it, model = if (it == ProviderType.GEMINI) GeminiClient.DEFAULT_MODEL else "")); save()
         }
         if (provider == ProviderType.GEMINI) {
-            Text("Ключ: aistudio.google.com → Get API key. Модель можно не указывать — будет выбрана новейшая flash-модель.", style = MaterialTheme.typography.bodySmall)
+            Text("Ключ: aistudio.google.com → Get API key. По умолчанию модель ${GeminiClient.DEFAULT_MODEL}; другую можно выбрать из списка ниже.", style = MaterialTheme.typography.bodySmall)
         } else {
             Text("Пресеты адреса:", style = MaterialTheme.typography.bodySmall)
             Chips(PRESETS.map { it.second to it.first }, s.llm.baseUrl) { s = s.copy(llm = s.llm.copy(baseUrl = it)) }
@@ -74,7 +76,15 @@ fun SettingsScreen(vm: MainVm, openAccount: () -> Unit) {
             visualTransformation = PasswordVisualTransformation(), singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
         )
-        Field("Модель" + if (provider == ProviderType.GEMINI) " (необязательно)" else "", s.llm.model, { s = s.copy(llm = s.llm.copy(model = it.trim())) })
+        Field("Модель", s.llm.model, { s = s.copy(llm = s.llm.copy(model = it.trim())) })
+        OutlinedButton(onClick = {
+            if (key.isNotBlank()) { vm.repo.setApiKey(provider.name, key); key = "" }
+            save(); vm.loadModels { models = it }
+        }, enabled = busy == null) { Text("Загрузить список моделей") }
+        if (models.isNotEmpty()) {
+            Text("Выберите модель (${models.size}):", style = MaterialTheme.typography.labelMedium)
+            Chips(models.map { it to it }, s.llm.model) { m -> s = s.copy(llm = s.llm.copy(model = m)); save() }
+        }
         Field("Температура", s.llm.temperature.toString(), { v -> v.replace(',', '.').toDoubleOrNull()?.let { s = s.copy(llm = s.llm.copy(temperature = it.coerceIn(0.0, 1.5))) } })
         Field("Запросов в минуту", s.llm.requestsPerMinute.toString(), { v -> v.toIntOrNull()?.let { s = s.copy(llm = s.llm.copy(requestsPerMinute = it.coerceIn(1, 120))) } }, number = true)
         Field("Дневной бюджет токенов", s.llm.dailyTokenBudget.toString(), { v -> v.toIntOrNull()?.let { s = s.copy(llm = s.llm.copy(dailyTokenBudget = it)) } }, number = true)

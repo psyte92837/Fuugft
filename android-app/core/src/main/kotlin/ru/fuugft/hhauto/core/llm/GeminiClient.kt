@@ -30,7 +30,7 @@ class GeminiClient(
 
     override suspend fun complete(system: String, user: String, jsonMode: Boolean, jsonSchema: String?): LlmResult {
         if (apiKey.isBlank()) throw LlmException(LlmException.Kind.INVALID_KEY, "Не задан ключ Gemini")
-        if (model.isBlank()) model = pickDefaultModel(listModels())
+        if (model.isBlank()) model = DEFAULT_MODEL
         val body = buildJsonObject {
             putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", system) } } }
             putJsonArray("contents") {
@@ -100,6 +100,9 @@ class GeminiClient(
     }
 
     companion object {
+        /** Модель по умолчанию. Другую можно выбрать в настройках из списка listModels(). */
+        const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+
         /** Самая новая стабильная flash-модель (без preview/exp/tts/image/lite), иначе первая доступная. */
         fun pickDefaultModel(models: List<String>): String {
             if (models.isEmpty()) throw LlmException(LlmException.Kind.NO_ACCESS, "Для ключа нет доступных моделей Gemini")
@@ -135,6 +138,8 @@ class GeminiClient(
                         ?.groupValues?.get(1)?.toDoubleOrNull()?.let { (it * 1000).toLong() }
                     LlmException(LlmException.Kind.RATE_LIMIT, "Лимит запросов Gemini: $msg", delay)
                 }
+                code == 404 || status == "NOT_FOUND" ->
+                    LlmException(LlmException.Kind.BAD_REQUEST, "Модель Gemini не найдена: $msg. Выберите модель из списка в настройках.")
                 code >= 500 -> LlmException(LlmException.Kind.SERVER, "Ошибка сервера Gemini ($code)")
                 else -> LlmException(LlmException.Kind.BAD_REQUEST, "Gemini $code: $msg")
             }

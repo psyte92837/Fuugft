@@ -1,11 +1,7 @@
 package ru.fuugft.hhauto.ui
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 import ru.fuugft.hhauto.App
 import ru.fuugft.hhauto.core.Application
 import ru.fuugft.hhauto.core.ApplyStatus
@@ -26,13 +22,10 @@ class MainVm(val app: App) : ViewModel() {
     val repo = app.repo
     val data: StateFlow<AppData> = repo.data
 
-    private val _busy = MutableStateFlow<String?>(null)
-    val busy: StateFlow<String?> = _busy
-    private val _message = MutableStateFlow<String?>(null)
-    val message: StateFlow<String?> = _message
-    private var job: Job? = null
+    val busy: StateFlow<String?> = app.jobs.busy
+    val message: StateFlow<String?> = app.jobs.message
 
-    fun toast(s: String?) { _message.value = s }
+    fun toast(s: String?) = app.jobs.toast(s)
 
     fun queue(d: AppData): List<QueueItem> {
         val handled = d.handledIds()
@@ -47,25 +40,10 @@ class MainVm(val app: App) : ViewModel() {
         }.sortedByDescending { it.priority }
     }
 
-    private fun launchBusy(label: String, block: suspend (progress: (String) -> Unit) -> Unit) {
-        if (job?.isActive == true) { toast("Уже выполняется: ${_busy.value}"); return }
-        job = viewModelScope.launch {
-            _busy.value = label
-            try {
-                block { _busy.value = it }
-            } catch (e: StopException) {
-                toast(e.message); repo.log("Стоп: ${e.message}")
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                toast("Остановлено")
-            } catch (e: Exception) {
-                toast("Ошибка: ${e.message}"); repo.log("Ошибка: $e")
-            } finally {
-                _busy.value = null
-            }
-        }
-    }
+    private fun launchBusy(label: String, background: Boolean = true, block: suspend (progress: (String) -> Unit) -> String?) =
+        app.jobs.launch(label, background, block)
 
-    fun cancelBusy() { job?.cancel() }
+    fun cancelBusy() = app.jobs.cancel()
 
     fun collectAll() = launchBusy("Сбор вакансий") { progress ->
         val profiles = data.value.profiles.filter { it.enabled }
@@ -75,16 +53,17 @@ class MainVm(val app: App) : ViewModel() {
             val found = app.pipeline.collect(p, progress)
             evaluated += app.pipeline.evaluateNew(p, found, progress)
         }
-        toast("Готово: оценено $evaluated, в очереди ${queue(data.value).size}")
+        "Готово: оценено $evaluated, в очереди ${queue(data.value).size}"
     }
 
     fun importResumes() = launchBusy("Загрузка резюме") { progress ->
         val n = app.pipeline.importResumes(progress)
-        toast("Загружено резюме: $n")
+        "Загружено резюме: $n"
     }
 
-    fun generateLetter(v: Vacancy, e: Evaluation?) = launchBusy("Письмо") {
+    fun generateLetter(v: Vacancy, e: Evaluation?) = launchBusy("Пишу письмо", background = false) {
         app.pipeline.letter(v, e)
+        null
     }
 
     fun hasApiKey(): Boolean = repo.apiKey(data.value.settings.llm.provider.name).isNotBlank()
@@ -106,15 +85,33 @@ class MainVm(val app: App) : ViewModel() {
         repo.addApplication(Application(v.id, null, ApplyStatus.SKIPPED_BY_USER, reason = reason, at = System.currentTimeMillis() / 1000))
     }
 
-    fun checkKey(onResult: (String) -> Unit) = launchBusy("Проверка ключа") {
+    /** Список моделей провайдера — для явного выбора в настройках. */
+    fun loadModels(onResult: (List<String>) -> Unit) = launchBusy("Загрузка списка моделей", background = false) {
+        val s = data.value.settings.llm
+        val client = LlmFactory.create(s, repo.apiKey(s.provider.name))
+        try {
+            val models = client.listModels().sortedWith(compareByDescending<String> { m ->
+                Regex("gemini-(\\d+(?:\\.\\d+)?)").find(m)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+            }.thenBy { it })
+            onResult(models)
+            if (models.isEmpty()) "Список моделей пуст" else null
+        } catch (e: LlmException) {
+            "Не удалось получить список моделей: ${e.message}"
+        }
+    }
+
+    fun checkKey(onResult: (String) -> Unit) = launchBusy("Проверка ключа", background = false) {
         val s = data.value.settings.llm
         val client = LlmFactory.create(s, repo.apiKey(s.provider.name))
         try {
             val models = client.listModels()
-            val chosen = if (s.provider == ProviderType.GEMINI && s.model.isBlank()) GeminiClient.pickDefaultModel(models) else s.model
+            val chosen = if (s.provider == ProviderType.GEMINI) s.model.ifBlank { GeminiClient.DEFAULT_MODEL } else s.model
+            if (s.provider == ProviderType.GEMINI && chosen !in models)
+                return@launchBusy run { onResult("Ключ работает, но модели «$chosen» нет в списке доступных. Выберите модель в настройках.\n\n" + models.joinToString("\n")); null }
             onResult("Ключ работает. Моделей: ${models.size}. Будет использована: ${chosen.ifBlank { "—" }}\n" + models.take(30).joinToString("\n"))
         } catch (e: LlmException) {
             onResult("Ошибка: ${e.message}")
         }
+        null
     }
 }

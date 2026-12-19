@@ -45,8 +45,8 @@ enum class ProviderType { GEMINI, OPENAI_COMPAT }
 @Serializable
 data class LlmSettings(
     val provider: ProviderType = ProviderType.GEMINI,
-    /** Для GEMINI можно оставить пустым — будет выбрана новейшая flash-модель из списка. */
-    val model: String = "",
+    /** Для GEMINI пусто = модель по умолчанию (GeminiClient.DEFAULT_MODEL). */
+    val model: String = GeminiClient.DEFAULT_MODEL,
     val baseUrl: String = "https://api.openai.com/v1",
     val temperature: Double = 0.3,
     val requestsPerMinute: Int = 10,

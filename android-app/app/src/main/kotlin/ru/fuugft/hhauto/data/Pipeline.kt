@@ -151,6 +151,7 @@ class Pipeline(private val repo: Repo, private val loader: WebLoader) {
             val h = (o["h"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
             h to ((o["t"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "Резюме")
         }
+        repo.log("Мои резюме: ${r.finalUrl} — найдено ${pairs.size}")
         if (pairs.isEmpty()) throw StopException(
             "На странице «Мои резюме» не найдено ни одного резюме (${r.finalUrl}). " +
                 "Проверьте вход во вкладке «Аккаунт» или добавьте резюме вручную во вкладке «Резюме».")

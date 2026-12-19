@@ -32,6 +32,13 @@ class GeminiClientTest {
         assertTrue("AIza" !in req.path!!)
     }
 
+    @Test fun blankModelUsesDefault() = runTest {
+        server.enqueue(MockResponse().setBody("""{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}"""))
+        client(model = "").complete("s", "u", false)
+        assertEquals("/v1beta/models/${GeminiClient.DEFAULT_MODEL}:generateContent", server.takeRequest().path)
+        assertEquals("gemini-3.5-flash-lite", GeminiClient.DEFAULT_MODEL)
+    }
+
     @Test fun blocked() = runTest {
         server.enqueue(MockResponse().setBody("""{"promptFeedback":{"blockReason":"SAFETY"}}"""))
         val e = assertFailsWith<LlmException> { client().complete("s", "u", false) }

@@ -76,7 +76,7 @@ fun CaptchaDialog(app: App, pause: CaptchaPause, onDismiss: () -> Unit, openVaca
                     )
                     androidx.compose.foundation.layout.Row {
                         TextButton(onClick = { text = ""; app.actions.loadCaptchaImage() }, enabled = busy == null) { Text("Другая картинка") }
-                        TextButton(onClick = { image?.second?.let { shareCaptcha(ctx, it) } }, enabled = image != null) { Text("Поделиться") }
+                        TextButton(onClick = { image?.second?.let { shareCaptcha(ctx, it, app.repo.data.value.settings.captchaShareText) } }, enabled = image != null) { Text("Поделиться") }
                     }
                 }
             }
@@ -90,7 +90,7 @@ fun CaptchaDialog(app: App, pause: CaptchaPause, onDismiss: () -> Unit, openVaca
 }
 
 /** Сохранить картинку капчи во временный файл и открыть «Поделиться» (например, чтобы сохранить себе). */
-private fun shareCaptcha(ctx: android.content.Context, dataUrl: String) {
+private fun shareCaptcha(ctx: android.content.Context, dataUrl: String, text: String) {
     val mime = dataUrl.substringAfter("data:", "").substringBefore(";").ifBlank { "image/png" }
     val bytes = runCatching { Base64.decode(dataUrl.substringAfter("base64,", ""), Base64.DEFAULT) }.getOrNull() ?: return
     val ext = when (mime) { "image/gif" -> "gif"; "image/jpeg" -> "jpg"; "image/webp" -> "webp"; else -> "png" }
@@ -103,5 +103,6 @@ private fun shareCaptcha(ctx: android.content.Context, dataUrl: String) {
         .setType(mime)
         .putExtra(android.content.Intent.EXTRA_STREAM, uri)
         .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        .apply { text.trim().takeIf { it.isNotEmpty() }?.let { putExtra(android.content.Intent.EXTRA_TEXT, it) } }
     ctx.startActivity(android.content.Intent.createChooser(send, "Картинка капчи").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
 }

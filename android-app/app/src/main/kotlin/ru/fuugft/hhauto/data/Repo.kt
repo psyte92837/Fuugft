@@ -45,6 +45,8 @@ data class Settings(
     val breakMaxMinutes: Int = 10,
     /** Напомнить о непройденной капче через столько минут (0 — не напоминать). */
     val captchaReminderMin: Int = 63,
+    /** Текст, который прикладывается к картинке капчи в «Поделиться» (пусто — без текста). */
+    val captchaShareText: String = "",
     /** После капчи до конца дня: паузы ×2 и перерыв каждые 5–7 откликов. */
     val gentleAfterCaptcha: Boolean = true,
     /** Фильтр по названию: слова через запятую (см. core TitleFilter). */

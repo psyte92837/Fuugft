@@ -39,7 +39,7 @@ class Jobs(private val app: App) {
         _busy.value = label
         if (background) HhWorkService.start(app)
         app.repo.log("Старт: $label")
-        ru.fuugft.hhauto.data.FileLog.w("JOB", "старт: $label (фон: $background)")
+        ru.fuugft.hhauto.data.FileLog.w("JOB", "старт: $label (фон: $background; аккаунт «${app.profiles.state.value.active.name}»)")
         job = scope.launch {
             try {
                 val res = block { p -> _busy.value = p }

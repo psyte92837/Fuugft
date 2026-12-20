@@ -140,7 +140,7 @@ fun SettingsScreen(app: App, openSearch: () -> Unit) {
 
         Title("Аккаунт")
         TextButton(onClick = {
-            CookieManager.getInstance().removeAllCookies(null); CookieManager.getInstance().flush()
+            ru.fuugft.hhauto.data.WebProfiles.cookies(app.profiles.activeId).let { cm -> cm.removeAllCookies(null); cm.flush() }
             app.repo.settings { it.copy(resumes = emptyList(), resumeHash = null) }
             app.browser.load("https://hh.ru/")
             app.jobs.toast("Вы вышли из hh.ru в приложении")

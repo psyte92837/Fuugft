@@ -86,17 +86,23 @@ data class AppData(
 )
 
 /** Хранилище: один JSON-файл во внутренней памяти приложения. */
-class Repo(private val context: Context) {
+class Repo(private val context: Context, profileId: String) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-    private val file = File(context.filesDir, "hh_apply_data.json")
+    /** Данные профиля: «Основной» — прежний файл, остальные — свой файл на профиль. */
+    private fun fileFor(id: String) = File(context.filesDir, if (id == MAIN) "hh_apply_data.json" else "hh_apply_data_$id.json")
+    private var file = fileFor(profileId)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _data = MutableStateFlow(load())
     val data: StateFlow<AppData> = _data
+    private var saver: kotlinx.coroutines.Job? = null
 
-    init {
-        @OptIn(FlowPreview::class)
-        scope.launch { _data.drop(1).debounce(400).collect { save(it) } }
+    init { startSaver() }
+
+    @OptIn(FlowPreview::class)
+    private fun startSaver() {
+        val target = file
+        saver = scope.launch { _data.drop(1).debounce(400).collect { save(it, target) } }
     }
 
     private fun load(): AppData = runCatching {
@@ -104,11 +110,22 @@ class Repo(private val context: Context) {
     }.getOrElse { AppData() }
 
     @Synchronized
-    private fun save(d: AppData) {
-        val tmp = File(file.parentFile, file.name + ".tmp")
+    private fun save(d: AppData, target: File = file) {
+        val tmp = File(target.parentFile, target.name + ".tmp")
         tmp.writeText(json.encodeToString(AppData.serializer(), d))
-        tmp.renameTo(file)
+        tmp.renameTo(target)
     }
+
+    /** Переключиться на данные другого профиля: текущие сохраняются сразу, отложенная запись отменяется. */
+    fun switchTo(id: String) {
+        saver?.cancel()
+        save(_data.value, file)
+        file = fileFor(id)
+        _data.value = load()
+        startSaver()
+    }
+
+    fun deleteData(id: String) { if (id != MAIN) fileFor(id).delete() }
 
     fun update(f: (AppData) -> AppData) = _data.update(f)
     fun settings(f: (Settings) -> Settings) = update { it.copy(settings = f(it.settings)) }

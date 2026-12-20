@@ -19,7 +19,7 @@ import ru.fuugft.hhauto.data.FileLog
 private const val QUIET_URL = "https://hh.ru/robots.txt"
 
 class ApplyController(
-    private val web: WebView,
+    val web: WebView,
     private val script: String,
     private val selectorsJson: String,
 ) {

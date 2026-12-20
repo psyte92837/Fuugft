@@ -95,7 +95,15 @@ class Actions(private val app: App) {
         "Найдено резюме: ${list.size}" + if (list.size > 1) ". Отметьте нужное галочкой." else ""
     }
 
-    private val controller by lazy { ApplyController(loader.webView(), repo.applyScript(), repo.selectorsJson()) }
+    private var ctl: ApplyController? = null
+    /** Контроллер привязан к скрытому WebView текущего профиля; при смене профиля создаётся заново. */
+    private val controller: ApplyController
+        get() {
+            val w = loader.webView()
+            return ctl?.takeIf { it.web === w } ?: ApplyController(w, repo.applyScript(), repo.selectorsJson()).also { ctl = it }
+        }
+
+    fun resetForProfile() { ctl = null; captchaImage.value = null }
     private val directScript by lazy { app.assets.open("hh_apply_direct.js").bufferedReader().use { it.readText() } }
 
     /** Картинка капчи для окна в приложении: ключ и data:URL; null — нет/загружается. */

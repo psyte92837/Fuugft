@@ -11,17 +11,43 @@ import ru.fuugft.hhauto.work.Jobs
 class App : Application() {
     lateinit var repo: Repo
         private set
-    val loader: WebLoader by lazy { WebLoader(this, BuildConfig.DEBUG) }
+    lateinit var profiles: ru.fuugft.hhauto.data.ProfilesStore
+        private set
+    val loader: WebLoader by lazy { WebLoader(this, BuildConfig.DEBUG) { profiles.activeId } }
     val actions: Actions by lazy { Actions(this) }
-    val browser: Browser by lazy { Browser(this, BuildConfig.DEBUG) }
+    val browser: Browser by lazy { Browser(this, BuildConfig.DEBUG) { profiles.activeId } }
     val jobs: Jobs by lazy { Jobs(this) }
     /** Открыть вакансию с капчей во встроенном браузере (из уведомления). */
     val openCaptcha = kotlinx.coroutines.flow.MutableStateFlow(false)
 
+    /** Переключить аккаунт: данные, вход (профиль WebView) и оба браузера. Только когда ничего не выполняется. */
+    fun switchProfile(id: String): Boolean {
+        if (jobs.isRunning()) { jobs.toast("Дождитесь окончания или остановите текущую задачу."); return false }
+        if (id == profiles.activeId) return true
+        val name = profiles.state.value.list.firstOrNull { it.id == id }?.name ?: return false
+        ru.fuugft.hhauto.data.FileLog.w("PROFILE", "переключение на «$name» ($id)")
+        ru.fuugft.hhauto.work.CaptchaNotifier.cancel(this)
+        repo.switchTo(id)
+        profiles.activate(id)
+        actions.resetForProfile()
+        loader.reset()
+        browser.reset()
+        return true
+    }
+
+    fun deleteProfile(id: String) {
+        if (id == ru.fuugft.hhauto.data.MAIN || id == profiles.activeId) return
+        ru.fuugft.hhauto.data.FileLog.w("PROFILE", "удаление профиля $id")
+        profiles.remove(id)
+        repo.deleteData(id)
+        ru.fuugft.hhauto.data.WebProfiles.delete(id)
+    }
+
     override fun onCreate() {
         super.onCreate()
         ru.fuugft.hhauto.data.FileLog.init(this)
-        repo = Repo(this)
+        profiles = ru.fuugft.hhauto.data.ProfilesStore(this)
+        repo = Repo(this, profiles.activeId)
         ru.fuugft.hhauto.data.FileLog.w("APP", "запуск: " + ru.fuugft.hhauto.data.FileLog.deviceInfo(this))
         HhWorkService.createChannels(this)
         ru.fuugft.hhauto.work.CaptchaNotifier.createChannel(this)

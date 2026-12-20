@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
  * Один экземпляр на приложение (страница не теряется при переключении вкладок);
  * контекст подменяется на активность, чтобы работали выпадающие списки и диалоги сайта.
  */
-class Browser(private val appContext: Context, private val debug: Boolean) {
+class Browser(private val appContext: Context, private val debug: Boolean, private val profileId: () -> String) {
     private val ctx = MutableContextWrapper(appContext)
     private var web: WebView? = null
 
@@ -25,14 +25,14 @@ class Browser(private val appContext: Context, private val debug: Boolean) {
     val loading: StateFlow<Boolean> = _loading
 
     fun view(): WebView = web ?: WebView(ctx).also { w ->
-        w.setupForHh(debug)
+        w.setupForHh(debug, profileId())
         w.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, u: String, favicon: Bitmap?) { _url.value = u; _loading.value = true; ru.fuugft.hhauto.data.FileLog.w("BROWSER", "открываю $u") }
             override fun onReceivedHttpError(view: WebView, request: android.webkit.WebResourceRequest, r: android.webkit.WebResourceResponse) {
                 if (request.url.path?.contains("vacancy_response") == true || request.url.path?.contains("captcha") == true || request.isForMainFrame)
                     ru.fuugft.hhauto.data.FileLog.w("BROWSER", "HTTP ${r.statusCode} ${request.method} ${request.url}")
             }
-            override fun onPageFinished(view: WebView, u: String) { _url.value = u; _loading.value = false; CookieManager.getInstance().flush() }
+            override fun onPageFinished(view: WebView, u: String) { _url.value = u; _loading.value = false; ru.fuugft.hhauto.data.WebProfiles.cookies(profileId()).flush() }
             override fun doUpdateVisitedHistory(view: WebView, u: String, isReload: Boolean) { _url.value = u }
         }
         // Без WebChromeClient сайт не может показывать свои диалоги; ошибки страницы пишем в лог.
@@ -51,6 +51,13 @@ class Browser(private val appContext: Context, private val debug: Boolean) {
     fun detach() {
         ctx.baseContext = appContext
         web?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+    }
+
+    /** Смена профиля: браузер создаётся заново с входом нового аккаунта. */
+    fun reset() {
+        web?.let { (it.parent as? android.view.ViewGroup)?.removeView(it); it.stopLoading(); it.destroy() }
+        web = null
+        _url.value = ""
     }
 
     fun currentUrl(): String? = web?.url ?: _url.value.ifBlank { null }

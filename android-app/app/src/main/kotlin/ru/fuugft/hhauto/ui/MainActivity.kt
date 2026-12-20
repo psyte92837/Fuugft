@@ -93,6 +93,7 @@ fun Root(app: App) {
         },
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
+            ProfileBar(app)
             busy?.let {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {

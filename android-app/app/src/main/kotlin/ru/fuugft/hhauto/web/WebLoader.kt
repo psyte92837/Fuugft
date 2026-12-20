@@ -35,13 +35,16 @@ fun decodeJsResult(raw: String?): String? {
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-fun WebView.setupForHh(debug: Boolean) {
+fun WebView.setupForHh(debug: Boolean, profileId: String) {
+    // Профиль аккаунта назначается первым — до любых других вызовов WebView.
+    ru.fuugft.hhauto.data.WebProfiles.apply(this, profileId)
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
     settings.loadsImagesAutomatically = true
     // Обычный User-Agent системного WebView — НЕ подменяем.
-    CookieManager.getInstance().setAcceptCookie(true)
-    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+    val cm = ru.fuugft.hhauto.data.WebProfiles.cookies(profileId)
+    cm.setAcceptCookie(true)
+    cm.setAcceptThirdPartyCookies(this, true)
     WebView.setWebContentsDebuggingEnabled(debug)
 }
 
@@ -49,11 +52,12 @@ fun WebView.setupForHh(debug: Boolean) {
  * Невидимый WebView для чтения страниц hh.ru (выдача, вакансия, список резюме) с cookies пользователя.
  * Работает только на главном потоке; вызывать из корутины.
  */
-class WebLoader(private val context: Context, private val debug: Boolean) {
+class WebLoader(private val context: Context, private val debug: Boolean, private val profileId: () -> String) {
     private var web: WebView? = null
+    private var activity: java.lang.ref.WeakReference<android.app.Activity>? = null
 
     private fun ensure(): WebView = web ?: WebView(context.applicationContext).also {
-        it.setupForHh(debug)
+        it.setupForHh(debug, profileId())
         it.settings.loadsImagesAutomatically = false
         it.layout(0, 0, 1080, 2200)
         web = it
@@ -64,6 +68,7 @@ class WebLoader(private val context: Context, private val debug: Boolean) {
      * откреплённого WebView некоторые версии Android приостанавливают таймеры и рендер страницы.
      */
     fun attach(activity: android.app.Activity) {
+        this.activity = java.lang.ref.WeakReference(activity)
         val w = ensure()
         (w.parent as? android.view.ViewGroup)?.removeView(w)
         val rootView = activity.findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
@@ -126,6 +131,13 @@ class WebLoader(private val context: Context, private val debug: Boolean) {
         val hx = (x.host ?: "").removePrefix("m."); val hy = (y.host ?: "").removePrefix("m.")
         // Редирект на вход/капчу тоже считаем «своей» загрузкой — это обрабатывают вызывающие.
         return (hx == hy && (x.path ?: "") == (y.path ?: "")) || (x.path ?: "").startsWith("/account/") || (x.path ?: "").contains("captcha")
+    }
+
+    /** Смена профиля: старый WebView уничтожается, новый создаётся с профилем нового аккаунта. */
+    fun reset() {
+        web?.let { (it.parent as? android.view.ViewGroup)?.removeView(it); it.stopLoading(); it.destroy() }
+        web = null
+        activity?.get()?.let { attach(it) }
     }
 
     fun destroy() {

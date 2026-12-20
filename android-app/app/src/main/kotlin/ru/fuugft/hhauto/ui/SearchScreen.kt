@@ -93,10 +93,13 @@ fun SearchScreen(app: App) {
                     showList = true
                 }, enabled = busy == null && isSearch) { Text("Собрать за ${d.settings.days} дн.") }
             }
-            AndroidView(
-                factory = { app.browser.view().also { (it.parent as? android.view.ViewGroup)?.removeView(it) } },
-                modifier = Modifier.fillMaxSize(),
-            )
+            val profileId = app.profiles.state.collectAsStateWithLifecycle().value.activeId
+            androidx.compose.runtime.key(profileId) { // смена аккаунта — новый браузер со своим входом
+                AndroidView(
+                    factory = { app.browser.view().also { (it.parent as? android.view.ViewGroup)?.removeView(it) } },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         } else {
             ResultList(app, d.list, busy, openBrowser = { showList = false })
         }

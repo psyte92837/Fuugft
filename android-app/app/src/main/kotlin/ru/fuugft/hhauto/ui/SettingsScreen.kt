@@ -131,10 +131,11 @@ fun SettingsScreen(app: App, openSearch: () -> Unit) {
             Text("После капчи до конца дня — щадящий режим (паузы ×2, перерыв каждые 5–7)", Modifier.weight(1f))
             Switch(checked = s.gentleAfterCaptcha, onCheckedChange = { c -> app.repo.settings { it.copy(gentleAfterCaptcha = c) } })
         }
-        var shareText by remember(s.captchaShareText) { mutableStateOf(s.captchaShareText) }
-        OutlinedTextField(value = shareText, onValueChange = { shareText = it }, minLines = 1, maxLines = 4, modifier = Modifier.fillMaxWidth(),
+        var shareText by remember(app.profiles.activeId) { mutableStateOf(s.captchaShareText) }
+        // Сохраняется сразу при вводе — без отдельной кнопки.
+        OutlinedTextField(value = shareText, onValueChange = { t -> shareText = t; app.repo.settings { it.copy(captchaShareText = t) } },
+            minLines = 1, maxLines = 4, modifier = Modifier.fillMaxWidth(),
             label = { Text("Текст к картинке капчи в «Поделиться»") })
-        if (shareText != s.captchaShareText) TextButton(onClick = { app.repo.settings { it.copy(captchaShareText = shareText) }; app.jobs.toast("Текст сохранён") }) { Text("Сохранить текст") }
         NumberField("Напомнить о капче через, мин (0 — не напоминать)", s.captchaReminderMin, Modifier.fillMaxWidth()) { v -> app.repo.settings { it.copy(captchaReminderMin = v.coerceIn(0, 1440)) } }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Откликаться на вакансии в других странах", Modifier.weight(1f))

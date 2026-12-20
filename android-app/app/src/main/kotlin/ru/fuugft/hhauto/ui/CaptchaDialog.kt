@@ -103,6 +103,18 @@ private fun shareCaptcha(ctx: android.content.Context, dataUrl: String, text: St
         .setType(mime)
         .putExtra(android.content.Intent.EXTRA_STREAM, uri)
         .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        .apply { text.trim().takeIf { it.isNotEmpty() }?.let { putExtra(android.content.Intent.EXTRA_TEXT, it) } }
+    val t = text.trim()
+    if (t.isNotEmpty()) {
+        // Разные приложения берут подпись из разных полей — кладём во все стандартные.
+        send.putExtra(android.content.Intent.EXTRA_TEXT, t)
+        send.putExtra(android.content.Intent.EXTRA_SUBJECT, t)
+        // И в буфер обмена: если приложение текст не подхватило, его можно вставить.
+        ctx.getSystemService(android.content.ClipboardManager::class.java)
+            ?.setPrimaryClip(android.content.ClipData.newPlainText("Текст к капче", t))
+        android.widget.Toast.makeText(ctx, "Текст скопирован — вставьте, если приложение его не подхватило", android.widget.Toast.LENGTH_LONG).show()
+    }
+    // ClipData с картинкой — для превью в меню «Поделиться» и доступа к файлу.
+    send.clipData = android.content.ClipData.newUri(ctx.contentResolver, "captcha", uri)
+    ru.fuugft.hhauto.data.FileLog.w("CAPTCHA", "текст к картинке: " + if (t.isEmpty()) "не задан" else "${t.length} симв.")
     ctx.startActivity(android.content.Intent.createChooser(send, "Картинка капчи").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
 }

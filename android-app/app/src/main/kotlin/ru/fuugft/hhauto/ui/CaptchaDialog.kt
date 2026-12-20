@@ -49,6 +49,7 @@ fun CaptchaDialog(app: App, pause: CaptchaPause, onDismiss: () -> Unit, openVaca
             runCatching { Base64.decode(it, Base64.DEFAULT).let { b -> BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() } }.getOrNull()
         }
     }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     fun submit() { if (text.isNotBlank() && image != null) { app.actions.submitCaptcha(text); onDismiss() } }
 
     AlertDialog(
@@ -73,7 +74,10 @@ fun CaptchaDialog(app: App, pause: CaptchaPause, onDismiss: () -> Unit, openVaca
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { submit() }),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    TextButton(onClick = { text = ""; app.actions.loadCaptchaImage() }, enabled = busy == null) { Text("Другая картинка") }
+                    androidx.compose.foundation.layout.Row {
+                        TextButton(onClick = { text = ""; app.actions.loadCaptchaImage() }, enabled = busy == null) { Text("Другая картинка") }
+                        TextButton(onClick = { image?.second?.let { shareCaptcha(ctx, it) } }, enabled = image != null) { Text("Поделиться") }
+                    }
                 }
             }
         },
@@ -83,4 +87,21 @@ fun CaptchaDialog(app: App, pause: CaptchaPause, onDismiss: () -> Unit, openVaca
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Позже") } },
     )
+}
+
+/** Сохранить картинку капчи во временный файл и открыть «Поделиться» (например, чтобы сохранить себе). */
+private fun shareCaptcha(ctx: android.content.Context, dataUrl: String) {
+    val mime = dataUrl.substringAfter("data:", "").substringBefore(";").ifBlank { "image/png" }
+    val bytes = runCatching { Base64.decode(dataUrl.substringAfter("base64,", ""), Base64.DEFAULT) }.getOrNull() ?: return
+    val ext = when (mime) { "image/gif" -> "gif"; "image/jpeg" -> "jpg"; "image/webp" -> "webp"; else -> "png" }
+    val dir = java.io.File(ctx.cacheDir, "captcha").apply { mkdirs() }
+    val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+    val f = java.io.File(dir, "hh_captcha_$stamp.$ext").apply { writeBytes(bytes) }
+    ru.fuugft.hhauto.data.FileLog.w("CAPTCHA", "картинка отправлена через «Поделиться»: ${f.name}")
+    val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+        .setType(mime)
+        .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    ctx.startActivity(android.content.Intent.createChooser(send, "Картинка капчи").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
 }

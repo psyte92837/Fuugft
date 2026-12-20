@@ -38,9 +38,9 @@ object SearchCollect {
     }
 
     /** Вакансии не старше days дней, без повторов, не больше max. */
-    fun filter(all: List<Vacancy>, nowSec: Long, days: Int = DEFAULT_DAYS, max: Int = DEFAULT_MAX): List<Vacancy> {
+    fun filter(all: List<Vacancy>, nowSec: Long, days: Int = DEFAULT_DAYS, max: Int = DEFAULT_MAX, keep: (Vacancy) -> Boolean = { true }): List<Vacancy> {
         val from = nowSec - days * 86400L
-        return all.distinctBy { it.id }.filter { (it.publishedAt ?: nowSec) >= from }.take(max)
+        return all.distinctBy { it.id }.filter { (it.publishedAt ?: nowSec) >= from && keep(it) }.take(max)
     }
 
     /** Нужно ли грузить следующую страницу: страница полная и последняя вакансия ещё в периоде. */

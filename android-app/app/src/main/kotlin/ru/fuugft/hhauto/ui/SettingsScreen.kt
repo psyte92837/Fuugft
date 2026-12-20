@@ -90,6 +90,24 @@ fun SettingsScreen(app: App, openSearch: () -> Unit) {
             Text("  ${letter.length} знаков", style = MaterialTheme.typography.bodySmall)
         }
 
+        Title("Фильтр по названию")
+        var inc by remember(s.titleInclude) { mutableStateOf(s.titleInclude) }
+        var exc by remember(s.titleExclude) { mutableStateOf(s.titleExclude) }
+        Text("Слова через запятую. Регистр и 1C/1С не важны. Работает при сборе; к уже собранному списку — кнопкой ниже.", style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(value = inc, onValueChange = { inc = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            label = { Text("В названии есть хотя бы одно") }, placeholder = { Text("1с, программист, разработчик") })
+        OutlinedTextField(value = exc, onValueChange = { exc = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Исключить, если есть") }, placeholder = { Text("стажер, консультант, кладовщик") })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { app.repo.settings { it.copy(titleInclude = inc, titleExclude = exc) }; app.jobs.toast("Фильтр сохранён") },
+                enabled = inc != s.titleInclude || exc != s.titleExclude) { Text("Сохранить") }
+            OutlinedButton(onClick = {
+                app.repo.settings { it.copy(titleInclude = inc, titleExclude = exc) }
+                val n = app.actions.applyTitleFilter()
+                app.jobs.toast(if (n > 0) "Из списка убрано вакансий: $n" else "Все вакансии списка подходят под фильтр")
+            }, enabled = busy == null) { Text("Применить к списку") }
+        }
+
         Title("Сбор и отклики")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             NumberField("За сколько дней", s.days, Modifier.weight(1f)) { v -> app.repo.settings { it.copy(days = v.coerceIn(1, 30)) } }

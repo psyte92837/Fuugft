@@ -37,6 +37,9 @@ data class Settings(
     val relocationConfirm: Boolean = false,
     /** Сколько отмеченных вакансий обрабатывать за одно нажатие «Откликнуться». */
     val batchSize: Int = 50,
+    /** Фильтр по названию: слова через запятую (см. core TitleFilter). */
+    val titleInclude: String = "",
+    val titleExclude: String = "",
     /** Пусто — используются селекторы из assets/hh_selectors.json. */
     val selectorsOverride: String = "",
 ) {

@@ -11,6 +11,7 @@ import ru.fuugft.hhauto.core.ApplyStatus
 import ru.fuugft.hhauto.core.HhParser
 import ru.fuugft.hhauto.core.Resume
 import ru.fuugft.hhauto.core.SearchCollect
+import ru.fuugft.hhauto.core.TitleFilter
 import ru.fuugft.hhauto.core.Vacancy
 import ru.fuugft.hhauto.core.ru
 import ru.fuugft.hhauto.data.FileLog
@@ -36,27 +37,43 @@ class Actions(private val app: App) {
     fun collect(searchUrl: String?) = app.jobs.launch("Сбор вакансий") { progress ->
         if (!SearchCollect.isSearchUrl(searchUrl)) throw StopException("Сначала выполните поиск на hh.ru: введите запрос и откройте список вакансий, затем нажмите «Собрать».")
         val s = repo.data.value.settings
+        val keep: (Vacancy) -> Boolean = { TitleFilter.matches(it.name, s.titleInclude, s.titleExclude) }
         val all = mutableListOf<Vacancy>()
         var page = 0
         while (page < 20) {
-            progress("Сбор: страница ${page + 1}, найдено ${SearchCollect.filter(all, now(), s.days, s.maxCount).size}")
+            progress("Сбор: страница ${page + 1}, найдено ${SearchCollect.filter(all, now(), s.days, s.maxCount, keep).size}")
             val r = loader.load(SearchCollect.pageUrl(searchUrl!!, page), HhParser.EXTRACT_STATE_JS)
             if (r.isCaptcha) throw StopException("hh.ru просит подтвердить, что вы не робот. Пройдите проверку во вкладке «Поиск» и повторите.")
             val parsed = r.value?.let { HhParser.parseSearch(it, now()) }
                 ?: throw StopException("Не удалось прочитать выдачу hh.ru (${r.finalUrl}).").also { FileLog.w("COLLECT", "нет данных выдачи на ${r.finalUrl}") }
             FileLog.w("COLLECT", "страница ${page + 1}: ${r.finalUrl}; вакансий ${parsed.vacancies.size}; всего по поиску ${parsed.total}")
             all += parsed.vacancies
-            if (!SearchCollect.needMore(parsed.vacancies, SearchCollect.filter(all, now(), s.days, s.maxCount).size, now(), s.days, s.maxCount)) break
+            if (!SearchCollect.needMore(parsed.vacancies, SearchCollect.filter(all, now(), s.days, s.maxCount, keep).size, now(), s.days, s.maxCount)) break
             page++
             delay(Random.nextLong(1500, 3000))
         }
-        val list = SearchCollect.filter(all, now(), s.days, s.maxCount)
+        val list = SearchCollect.filter(all, now(), s.days, s.maxCount, keep)
         repo.update { d ->
             d.copy(list = list.map { v -> Item(v, checked = willSkip(v, s.letterEnabled) == null) }, listSearchUrl = searchUrl)
         }
         repo.log("Собрано ${list.size} вакансий: $searchUrl")
         val skip = list.count { willSkip(it, s.letterEnabled) != null }
-        "Найдено ${list.size} вакансий за ${s.days} дн." + if (skip > 0) " $skip из них будут пропущены (тест или нужно письмо) — они не отмечены." else ""
+        val dropped = SearchCollect.filter(all, now(), s.days, Int.MAX_VALUE).count { !keep(it) }
+        if (dropped > 0) FileLog.w("COLLECT", "отсеяно по названию: $dropped")
+        "Найдено ${list.size} вакансий за ${s.days} дн." + (if (dropped > 0) " Отсеяно по названию: $dropped." else "") + if (skip > 0) " $skip из них будут пропущены (тест или нужно письмо) — они не отмечены." else ""
+    }
+
+    /** Убрать из текущего списка вакансии, не подходящие под фильтр названия (обработанные не трогаем). */
+    fun applyTitleFilter(): Int {
+        val s = repo.data.value.settings
+        var removed = 0
+        repo.update { d ->
+            val kept = d.list.filter { it.status != null || TitleFilter.matches(it.vacancy.name, s.titleInclude, s.titleExclude) }
+            removed = d.list.size - kept.size
+            d.copy(list = kept)
+        }
+        repo.log("Фильтр по названию: убрано $removed")
+        return removed
     }
 
     fun loadResumes() = app.jobs.launch("Загрузка резюме", background = false) { progress ->

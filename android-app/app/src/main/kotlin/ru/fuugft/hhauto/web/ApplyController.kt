@@ -16,6 +16,8 @@ import ru.fuugft.hhauto.data.FileLog
  * Если страница сменилась посреди сценария (переход на отдельную форму отклика), сценарий
  * перезапускается на новой странице с clickedApply=true — повторного нажатия «Откликнуться» нет.
  */
+private const val QUIET_URL = "https://hh.ru/robots.txt"
+
 class ApplyController(
     private val web: WebView,
     private val script: String,
@@ -128,20 +130,52 @@ class ApplyController(
     }
 
     /**
-     * Отклик запросами самой страницы hh.ru (assets/hh_apply_direct.js), без нажатий:
-     * открываем страницу вакансии (там есть сессия и _xsrf) и выполняем GET-проверку + POST отклика.
+     * Отклик запросами самой страницы hh.ru (assets/hh_apply_direct.js), без нажатий.
+     * Запросы выполняются на «тихой» странице https://hh.ru/robots.txt: тот же сайт (сессия и _xsrf
+     * доступны), но без скриптов hh.ru. Страница вакансии в скрытом браузере сама перезагружалась
+     * по кругу и обрывала запросы (лог 20.12, «Failed to fetch»), поэтому её больше не открываем.
      */
-    suspend fun runDirect(vacancyUrl: String, vacancyId: String, resumeHash: String, letter: String?, relocationConfirm: Boolean, directScript: String): ApplyOutcome {
+    suspend fun runDirect(vacancyId: String, resumeHash: String, letter: String?, relocationConfirm: Boolean, directScript: String): ApplyOutcome {
         web.webViewClient = client
         web.webChromeClient = chrome
         direct = true
         active = null
+        var o = attemptDirect(vacancyId, resumeHash, letter, relocationConfirm, directScript)
+        if (o.status == "UNKNOWN" && (o.detail.contains("Failed to fetch") || o.detail.contains("NetworkError") || o.detail.contains("не загрузилась"))) {
+            // Сетевой обрыв: повторяем один раз. Повтор начинается с проверки — если отклик
+            // всё-таки ушёл, hh.ru ответит alreadyApplied, и второго отклика не будет.
+            FileLog.w("APPLY", "сетевая ошибка (${o.detail}) — повтор через 3 с")
+            delay(3000)
+            quietLoaded = false
+            o = attemptDirect(vacancyId, resumeHash, letter, relocationConfirm, directScript)
+        }
+        return o
+    }
+
+    private var quietLoaded = false
+
+    private suspend fun ensureQuietPage(): Boolean {
+        if (quietLoaded && web.url == QUIET_URL) return true
+        web.stopLoading()
         val loaded = CompletableDeferred<String>()
         pageFinished = loaded
-        web.loadUrl(vacancyUrl)
-        withTimeoutOrNull(35_000) { loaded.await() }
-            ?: return ApplyOutcome("UNKNOWN", detail = "страница вакансии не загрузилась за 35 с").also { FileLog.w("APPLY", "таймаут загрузки $vacancyUrl") }
+        web.loadUrl(QUIET_URL)
+        // Ждём окончания именно этой страницы (а не перезагрузки предыдущей).
+        val ok = withTimeoutOrNull(30_000) {
+            var u = loaded.await()
+            while (!u.startsWith(QUIET_URL)) {
+                val next = CompletableDeferred<String>(); pageFinished = next; u = next.await()
+            }
+            true
+        } ?: false
         pageFinished = null
+        quietLoaded = ok
+        FileLog.w("APPLY", if (ok) "рабочая страница $QUIET_URL загружена" else "не удалось открыть $QUIET_URL")
+        return ok
+    }
+
+    private suspend fun attemptDirect(vacancyId: String, resumeHash: String, letter: String?, relocationConfirm: Boolean, directScript: String): ApplyOutcome {
+        if (!ensureQuietPage()) return ApplyOutcome("UNKNOWN", detail = "страница hh.ru не загрузилась за 30 с")
         val result = CompletableDeferred<ApplyOutcome>()
         pending = result
         val opts = buildJsonObject {
@@ -152,7 +186,7 @@ class ApplyController(
         }
         web.evaluateJavascript(directScript + "\n;window.hhApplyDirect($opts); void 0;", null)
         val o = withTimeoutOrNull(40_000) { result.await() }
-            ?: ApplyOutcome("UNKNOWN", detail = "нет ответа hh.ru за 40 с", url = web.url ?: vacancyUrl)
+            ?: ApplyOutcome("UNKNOWN", detail = "нет ответа hh.ru за 40 с", url = web.url ?: "")
         pending = null
         return o
     }

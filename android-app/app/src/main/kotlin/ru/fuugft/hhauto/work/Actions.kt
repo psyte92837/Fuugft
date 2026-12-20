@@ -104,7 +104,7 @@ class Actions(private val app: App) {
             val (status, detail) = if (pre != null) {
                 pre to null
             } else {
-                val o = controller.runDirect(v.url, v.id, resume.hash, letter, s.relocationConfirm, directScript)
+                val o = controller.runDirect(v.id, resume.hash, letter, s.relocationConfirm, directScript)
                 FileLog.w("APPLY", "результат ${o.status} (HTTP ${o.http}): ${o.detail}")
                 if (o.status == "LIMIT") throw StopException("hh.ru: исчерпан дневной лимит откликов. Продолжите завтра — необработанные вакансии останутся отмеченными. Отправлено: $sent.")
                 if (o.snapshot.isNotBlank()) FileLog.w("SNAPSHOT", o.snapshot)

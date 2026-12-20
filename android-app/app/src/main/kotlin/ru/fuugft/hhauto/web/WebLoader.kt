@@ -95,12 +95,14 @@ class WebLoader(private val context: Context, private val debug: Boolean) {
         val finished = CompletableDeferred<String>()
         w.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {}
-            override fun onPageFinished(view: WebView, url: String) {
-                if (!finished.isCompleted) finished.complete(url)
+            override fun onPageFinished(view: WebView, u: String) {
+                // Учитываем только запрошенную страницу: предыдущая могла ещё перезагружаться.
+                if (!finished.isCompleted && samePage(u, url)) finished.complete(u)
             }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = false
         }
         ru.fuugft.hhauto.data.FileLog.w("LOAD", "открываю $url")
+        w.stopLoading()
         w.loadUrl(url)
         val finalUrl = withTimeoutOrNull(timeoutMs) { finished.await() } ?: return@withContext LoadResult(w.url ?: url, null)
         // Состояние рендерится сервером, но дадим странице мгновение на гидрацию.
@@ -117,6 +119,13 @@ class WebLoader(private val context: Context, private val debug: Boolean) {
         }
         ru.fuugft.hhauto.data.FileLog.w("LOAD", "загружено ${w.url ?: finalUrl}; результат ${value?.length ?: 0} симв.")
         LoadResult(w.url ?: finalUrl, value)
+    }
+
+    private fun samePage(a: String, b: String): Boolean {
+        val x = android.net.Uri.parse(a); val y = android.net.Uri.parse(b)
+        val hx = (x.host ?: "").removePrefix("m."); val hy = (y.host ?: "").removePrefix("m.")
+        // Редирект на вход/капчу тоже считаем «своей» загрузкой — это обрабатывают вызывающие.
+        return (hx == hy && (x.path ?: "") == (y.path ?: "")) || (x.path ?: "").startsWith("/account/") || (x.path ?: "").contains("captcha")
     }
 
     fun destroy() {

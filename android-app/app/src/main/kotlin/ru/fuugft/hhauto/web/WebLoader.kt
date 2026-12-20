@@ -54,6 +54,7 @@ fun WebView.setupForHh(debug: Boolean, profileId: String) {
  */
 class WebLoader(private val context: Context, private val debug: Boolean, private val profileId: () -> String) {
     private var web: WebView? = null
+    private var prevUrl: String? = null
     private var activity: java.lang.ref.WeakReference<android.app.Activity>? = null
 
     private fun ensure(): WebView = web ?: WebView(context.applicationContext).also {
@@ -102,11 +103,13 @@ class WebLoader(private val context: Context, private val debug: Boolean, privat
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {}
             override fun onPageFinished(view: WebView, u: String) {
                 // Учитываем только запрошенную страницу: предыдущая могла ещё перезагружаться.
-                if (!finished.isCompleted && samePage(u, url)) finished.complete(u)
+                // Редирект на другую страницу (например, /applicant/resumes → /applicant/profile/me) — тоже наш.
+                if (!finished.isCompleted && (samePage(u, url) || prevUrl == null || !samePage(u, prevUrl!!))) finished.complete(u)
             }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = false
         }
         ru.fuugft.hhauto.data.FileLog.w("LOAD", "открываю $url")
+        prevUrl = w.url
         w.stopLoading()
         w.loadUrl(url)
         val finalUrl = withTimeoutOrNull(timeoutMs) { finished.await() } ?: return@withContext LoadResult(w.url ?: url, null)
@@ -147,7 +150,16 @@ class WebLoader(private val context: Context, private val debug: Boolean, privat
 
     companion object {
         /** Список резюме со страницы /applicant/resumes: [{h: hash, t: title}]. */
-        const val RESUMES_JS = """(function(){var m={};document.querySelectorAll('a[href*="/resume/"]').forEach(function(a){var x=(a.getAttribute('href')||'').match(/\/resume\/([0-9a-f]{16,})/);if(!x)return;var t=(a.innerText||'').trim().split('\n')[0];if(!m[x[1]]||(t.length>m[x[1]].length&&t.length<120))m[x[1]]=t;});return JSON.stringify(Object.keys(m).map(function(h){return {h:h,t:m[h]};}));})()"""
+        /**
+         * Список резюме: [{h: hash, t: title}]. hh.ru перенёс «Мои резюме» на /applicant/profile/me,
+         * поэтому берём и ссылки /resume/<hash>, и объекты с hash+title из встроенного состояния страницы.
+         */
+        const val RESUMES_JS = """(function(){var m={};function add(h,t){if(!h||!/^[0-9a-f]{20,}$/.test(h))return;t=(t||'').trim().split('\n')[0];if(!(h in m)||(t&&(!m[h]||t.length>m[h].length)&&t.length<120))m[h]=t;}
+document.querySelectorAll('a[href*="/resume/"]').forEach(function(a){var x=(a.getAttribute('href')||'').match(/\/resume\/([0-9a-f]{20,})/);if(x)add(x[1],a.innerText);});
+try{var el=document.getElementById('HH-Lux-InitialState');if(el){var st=JSON.parse(el.textContent||el.innerHTML);var seen=0;(function walk(o,d){if(!o||typeof o!=='object'||d>14||seen>200000)return;seen++;if(Array.isArray(o)){for(var i=0;i<o.length;i++)walk(o[i],d+1);return;}
+var h=o.hash||(o._attributes&&o._attributes.hash);var t=o.title;if(t&&typeof t==='object')t=t.value||(Array.isArray(t)&&t[0]&&(t[0].string||t[0].value));if(typeof h==='string'&&typeof t==='string')add(h,t);
+for(var k in o)if(Object.prototype.hasOwnProperty.call(o,k))walk(o[k],d+1);})(st,0);}}catch(e){}
+return JSON.stringify(Object.keys(m).map(function(h){return {h:h,t:m[h]};}));})()"""
 
         /** Текст резюме со страницы /resume/<hash>. */
         const val RESUME_TEXT_JS = """(function(){var r=document.querySelector('[data-qa="resume-block-title-position"]');var el=document.querySelector('main')||document.querySelector('.resume-applicant')||document.body;return (el.innerText||'').replace(/\n{3,}/g,'\n\n').slice(0,12000);})()"""

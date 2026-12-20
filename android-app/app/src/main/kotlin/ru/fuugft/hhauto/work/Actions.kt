@@ -91,6 +91,7 @@ class Actions(private val app: App) {
         FileLog.w("APPLY", "=== старт откликов: ${items.size} вакансий; резюме «${resume.title}» (${resume.hash.take(6)}…); письмо: ${if (letter != null) "да, ${letter.length} симв." else "нет"}; " +
             "пауза ${s.pauseMinSec}-${s.pauseMaxSec} с; ${FileLog.deviceInfo(app)}")
         val controller = ApplyController(loader.webView(), repo.applyScript(), repo.selectorsJson())
+        val directScript = app.assets.open("hh_apply_direct.js").bufferedReader().use { it.readText() }
         var sent = 0
         var skipped = 0
         var failsInRow = 0
@@ -103,11 +104,9 @@ class Actions(private val app: App) {
             val (status, detail) = if (pre != null) {
                 pre to null
             } else {
-                val o = controller.run(v.url, ApplyController.Params(
-                    auto = true, resumeHash = resume.hash, resumeTitle = resume.title, letter = letter,
-                    letterRequired = v.letterRequired, relocationConfirm = s.relocationConfirm,
-                ))
-                FileLog.w("APPLY", "результат ${o.status}: ${o.detail}; письмо вставлено=${o.letterFilled}; резюме выбрано=${o.resumeSelected}; url=${o.url}")
+                val o = controller.runDirect(v.url, v.id, resume.hash, letter, s.relocationConfirm, directScript)
+                FileLog.w("APPLY", "результат ${o.status} (HTTP ${o.http}): ${o.detail}")
+                if (o.status == "LIMIT") throw StopException("hh.ru: исчерпан дневной лимит откликов. Продолжите завтра — необработанные вакансии останутся отмеченными. Отправлено: $sent.")
                 if (o.snapshot.isNotBlank()) FileLog.w("SNAPSHOT", o.snapshot)
                 o.toStatus() to listOf(o.detail, if (o.dataQa.isNotEmpty()) "data-qa: " + o.dataQa.take(20).joinToString() else "")
                     .filter { it.isNotBlank() }.joinToString("; ").ifBlank { null }

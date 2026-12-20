@@ -19,6 +19,8 @@ data class ApplyOutcome(
     val dataQa: List<String> = emptyList(),
     /** JSON-снимок страницы (кнопки, поля, HTML формы) — только для лог-файла. */
     val snapshot: String = "",
+    /** HTTP-код ответа hh.ru (прямой режим). */
+    val http: Int = 0,
 ) {
     companion object {
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -30,6 +32,7 @@ data class ApplyOutcome(
         "SENT" -> ApplyStatus.SENT
         "ALREADY_APPLIED" -> ApplyStatus.ALREADY_APPLIED
         "SKIPPED_TEST" -> ApplyStatus.SKIPPED_TEST
+        "SKIPPED_LETTER" -> ApplyStatus.SKIPPED_LETTER
         "SKIPPED_RELOCATION" -> ApplyStatus.SKIPPED_RELOCATION
         "EXTERNAL" -> ApplyStatus.EXTERNAL
         "CAPTCHA" -> ApplyStatus.CAPTCHA

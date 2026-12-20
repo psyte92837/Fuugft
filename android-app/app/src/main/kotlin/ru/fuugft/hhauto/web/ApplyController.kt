@@ -34,6 +34,7 @@ class ApplyController(
     private var pageFinished: CompletableDeferred<String>? = null
     private var active: Params? = null
     private var clickedOnce = false
+    private var direct = false
 
     private val client = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
@@ -49,7 +50,7 @@ class ApplyController(
                 FileLog.w("PAGE", "загружена $url")
                 pageFinished?.let { if (!it.isCompleted) it.complete(url) }
                 val p = active
-                if (p != null && pending?.isCompleted == false && clickedOnce) {
+                if (p != null && !direct && pending?.isCompleted == false && clickedOnce) {
                     // Страница сменилась во время сценария — продолжаем на новой странице.
                     if (!url.contains("hh.ru")) {
                         pending?.complete(ApplyOutcome("EXTERNAL", detail = url, url = url))
@@ -79,8 +80,10 @@ class ApplyController(
 
         @JavascriptInterface
         fun post(json: String) {
+            // Завершаем напрямую: View.post у скрытого WebView в фоне может не выполниться
+            // (так терялся итог в логе 20.12), а CompletableDeferred потокобезопасен.
             val o = ApplyOutcome.parse(json)
-            web.post { pending?.let { if (!it.isCompleted) it.complete(o) } }
+            pending?.let { if (!it.isCompleted) it.complete(o) }
         }
     }
 
@@ -120,6 +123,36 @@ class ApplyController(
         val o = withTimeoutOrNull(90_000) { result.await() }
             ?: ApplyOutcome("UNKNOWN", detail = "нет ответа сценария за 90 с", url = web.url ?: url).also { FileLog.w("APPLY", "сценарий не ответил за 90 с, страница ${web.url}") }
         active = null
+        pending = null
+        return o
+    }
+
+    /**
+     * Отклик запросами самой страницы hh.ru (assets/hh_apply_direct.js), без нажатий:
+     * открываем страницу вакансии (там есть сессия и _xsrf) и выполняем GET-проверку + POST отклика.
+     */
+    suspend fun runDirect(vacancyUrl: String, vacancyId: String, resumeHash: String, letter: String?, relocationConfirm: Boolean, directScript: String): ApplyOutcome {
+        web.webViewClient = client
+        web.webChromeClient = chrome
+        direct = true
+        active = null
+        val loaded = CompletableDeferred<String>()
+        pageFinished = loaded
+        web.loadUrl(vacancyUrl)
+        withTimeoutOrNull(35_000) { loaded.await() }
+            ?: return ApplyOutcome("UNKNOWN", detail = "страница вакансии не загрузилась за 35 с").also { FileLog.w("APPLY", "таймаут загрузки $vacancyUrl") }
+        pageFinished = null
+        val result = CompletableDeferred<ApplyOutcome>()
+        pending = result
+        val opts = buildJsonObject {
+            put("vacancyId", vacancyId)
+            put("resumeHash", resumeHash)
+            letter?.let { put("letter", it) }
+            put("relocationConfirm", relocationConfirm)
+        }
+        web.evaluateJavascript(directScript + "\n;window.hhApplyDirect($opts); void 0;", null)
+        val o = withTimeoutOrNull(40_000) { result.await() }
+            ?: ApplyOutcome("UNKNOWN", detail = "нет ответа hh.ru за 40 с", url = web.url ?: vacancyUrl)
         pending = null
         return o
     }

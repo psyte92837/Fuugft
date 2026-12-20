@@ -15,6 +15,8 @@ class App : Application() {
     val actions: Actions by lazy { Actions(this) }
     val browser: Browser by lazy { Browser(this, BuildConfig.DEBUG) }
     val jobs: Jobs by lazy { Jobs(this) }
+    /** Открыть вакансию с капчей во встроенном браузере (из уведомления). */
+    val openCaptcha = kotlinx.coroutines.flow.MutableStateFlow(false)
 
     override fun onCreate() {
         super.onCreate()
@@ -22,5 +24,6 @@ class App : Application() {
         repo = Repo(this)
         ru.fuugft.hhauto.data.FileLog.w("APP", "запуск: " + ru.fuugft.hhauto.data.FileLog.deviceInfo(this))
         HhWorkService.createChannels(this)
+        ru.fuugft.hhauto.work.CaptchaNotifier.createChannel(this)
     }
 }

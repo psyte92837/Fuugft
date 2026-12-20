@@ -54,8 +54,31 @@ fun SearchScreen(app: App) {
     val busy by app.jobs.busy.collectAsStateWithLifecycle()
     val url by app.browser.url.collectAsStateWithLifecycle()
     var showList by rememberSaveable { mutableStateOf(false) }
+    val openCaptcha by app.openCaptcha.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(openCaptcha) {
+        if (openCaptcha) {
+            d.captcha?.let { showList = false; app.browser.load(it.url) }
+            app.openCaptcha.value = false
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
+        d.captcha?.let { c ->
+            androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(10.dp)) {
+                    Text("Отклики на паузе: hh.ru просит проверку", style = MaterialTheme.typography.titleSmall)
+                    Text("1) «Открыть вакансию» → «Откликнуться» → пройдите проверку (отклик на неё отправите сами). 2) «Продолжить» — блок пойдёт дальше с того же места.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.OutlinedButton(onClick = { showList = false; app.browser.load(c.url) }) { Text("Открыть вакансию") }
+                        Button(onClick = { app.actions.applyChecked() }, enabled = busy == null) { Text("Продолжить") }
+                        androidx.compose.material3.TextButton(onClick = {
+                            app.repo.update { it.copy(captcha = null) }; ru.fuugft.hhauto.work.CaptchaNotifier.cancel(app)
+                        }) { Text("Скрыть") }
+                    }
+                }
+            }
+        }
         TabRow(selectedTabIndex = if (showList) 1 else 0) {
             Tab(selected = !showList, onClick = { showList = false }, text = { Text("hh.ru") })
             Tab(selected = showList, onClick = { showList = true }, text = { Text("Список (${d.list.size})") })

@@ -43,6 +43,8 @@ data class Settings(
     /** Длительность перерыва, минуты (случайно в диапазоне). */
     val breakMinMinutes: Int = 5,
     val breakMaxMinutes: Int = 10,
+    /** Напомнить о непройденной капче через столько минут (0 — не напоминать). */
+    val captchaReminderMin: Int = 63,
     /** Фильтр по названию: слова через запятую (см. core TitleFilter). */
     val titleInclude: String = "",
     val titleExclude: String = "",
@@ -61,8 +63,13 @@ data class Item(
     val detail: String? = null,
 )
 
+/** Отклики приостановлены капчей на этой вакансии; ждём, пока пользователь пройдёт проверку. */
+@Serializable
+data class CaptchaPause(val vacancyId: String, val url: String, val title: String, val at: Long)
+
 @Serializable
 data class AppData(
+    val captcha: CaptchaPause? = null,
     val settings: Settings = Settings(),
     val list: List<Item> = emptyList(),
     val listSearchUrl: String? = null,

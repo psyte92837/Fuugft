@@ -54,7 +54,13 @@ class MainActivity : ComponentActivity() {
             registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
                 .launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
+        if (intent?.getBooleanExtra(ru.fuugft.hhauto.work.CaptchaNotifier.EXTRA_CAPTCHA, false) == true) app.openCaptcha.value = true
         setContent { MaterialTheme(colorScheme = HhColors) { Root(app) } }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(ru.fuugft.hhauto.work.CaptchaNotifier.EXTRA_CAPTCHA, false)) (application as App).openCaptcha.value = true
     }
 
     override fun onDestroy() {
@@ -70,6 +76,8 @@ fun Root(app: App) {
     var tab by rememberSaveable { mutableStateOf(Tab.SEARCH) }
     val busy by app.jobs.busy.collectAsStateWithLifecycle()
     val message by app.jobs.message.collectAsStateWithLifecycle()
+    val openCaptcha by app.openCaptcha.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(openCaptcha) { if (openCaptcha) tab = Tab.SEARCH }
 
     Scaffold(
         bottomBar = {

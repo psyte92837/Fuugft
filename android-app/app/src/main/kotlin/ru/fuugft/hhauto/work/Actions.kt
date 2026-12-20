@@ -15,6 +15,7 @@ import ru.fuugft.hhauto.core.TitleFilter
 import ru.fuugft.hhauto.core.Vacancy
 import ru.fuugft.hhauto.core.ru
 import ru.fuugft.hhauto.data.FileLog
+import ru.fuugft.hhauto.data.CaptchaPause
 import ru.fuugft.hhauto.data.Item
 import ru.fuugft.hhauto.data.StopException
 import ru.fuugft.hhauto.web.ApplyController
@@ -100,6 +101,8 @@ class Actions(private val app: App) {
         val resume = s.resume ?: throw StopException("Выберите резюме в «Настройках».")
         val letter = s.letterText.trim().takeIf { s.letterEnabled && it.isNotEmpty() }
         if (s.letterEnabled && letter == null) throw StopException("Включено сопроводительное письмо, но текст пустой. Заполните его в «Настройках».")
+        // Новый запуск (в т.ч. «Продолжить» после капчи) снимает паузу и напоминание.
+        if (d.captcha != null) { repo.update { it.copy(captcha = null) }; CaptchaNotifier.cancel(app) }
         val allPending = d.list.filter { it.checked && it.status == null }
         if (allPending.isEmpty()) throw StopException("Нет отмеченных вакансий.")
         // Блоками: за одно нажатие — не больше batchSize, следующий блок — по следующему нажатию.
@@ -133,7 +136,13 @@ class Actions(private val app: App) {
                     .filter { it.isNotBlank() }.joinToString("; ").ifBlank { null }
             }
             if (status == ApplyStatus.CAPTCHA) {
-                throw StopException("hh.ru просит подтвердить, что вы не робот. Откройте «Поиск», пройдите проверку и снова нажмите «Откликнуться» — продолжится с оставшихся. Отправлено: $sent.")
+                // Человек в цикле: вакансию не отмечаем обработанной, ставим паузу и зовём пользователя.
+                val pause = CaptchaPause(v.id, v.url, v.name, now())
+                repo.update { it.copy(captcha = pause) }
+                FileLog.w("CAPTCHA", "капча на ${v.url} — отклики приостановлены, ждём пользователя")
+                CaptchaNotifier.show(app, pause, reminder = false)
+                CaptchaNotifier.scheduleReminder(app, s.captchaReminderMin)
+                throw StopException("Отклики на паузе: hh.ru просит подтвердить, что вы не робот. На вкладке «Поиск» нажмите «Открыть вакансию», затем «Откликнуться» и пройдите проверку. После этого — «Продолжить». Отправлено в этом блоке: $sent.")
             }
             if (status == ApplyStatus.CANCELLED) break
             if (status == ApplyStatus.LOGIN) throw StopException("hh.ru просит войти в аккаунт. Войдите во вкладке «Поиск» и запустите снова. Отправлено: $sent.")

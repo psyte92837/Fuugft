@@ -37,6 +37,12 @@ data class Settings(
     val relocationConfirm: Boolean = false,
     /** Сколько отмеченных вакансий обрабатывать за одно нажатие «Откликнуться». */
     val batchSize: Int = 50,
+    /** Длинный перерыв: после каждых N откликов (N случайно от breakEveryMin до breakEveryMax; 0 — выкл.). */
+    val breakEveryMin: Int = 10,
+    val breakEveryMax: Int = 12,
+    /** Длительность перерыва, минуты (случайно в диапазоне). */
+    val breakMinMinutes: Int = 5,
+    val breakMaxMinutes: Int = 10,
     /** Фильтр по названию: слова через запятую (см. core TitleFilter). */
     val titleInclude: String = "",
     val titleExclude: String = "",

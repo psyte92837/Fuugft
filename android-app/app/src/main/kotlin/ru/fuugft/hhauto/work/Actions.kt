@@ -112,6 +112,10 @@ class Actions(private val app: App) {
         var sent = 0
         var skipped = 0
         var failsInRow = 0
+        // Длинный перерыв после каждых N запросов к hh.ru (N и длительность — случайно в диапазонах из настроек).
+        fun nextBreakAt() = if (s.breakEveryMin <= 0) Int.MAX_VALUE else Random.nextInt(s.breakEveryMin, maxOf(s.breakEveryMin, s.breakEveryMax) + 1)
+        var requests = 0
+        var breakAt = nextBreakAt()
         try {
         for ((i, item) in items.withIndex()) {
             val v = item.vacancy
@@ -140,7 +144,19 @@ class Actions(private val app: App) {
                 repo.log("Ошибка на «${v.name}»: $detail")
                 if (failsInRow >= 5) throw StopException("5 ошибок подряд — остановлено. Возможно, исчерпан дневной лимит откликов hh.ru или изменилась страница. Отправлено: $sent. Подробности — в «Журнале».")
             } else failsInRow = 0
-            if (pre == null && i < items.lastIndex) {
+            if (pre == null) requests++
+            if (pre == null && i < items.lastIndex && requests >= breakAt) {
+                val loM = s.breakMinMinutes.coerceAtLeast(1)
+                val hiM = s.breakMaxMinutes.coerceAtLeast(loM)
+                var left = Random.nextInt(loM * 60, hiM * 60 + 1)
+                FileLog.w("APPLY", "перерыв ${left / 60} мин ${left % 60} с после $requests откликов")
+                while (left > 0) {
+                    progress("Перерыв ${left / 60}:${"%02d".format(left % 60)} · отправлено $sent · пропущено $skipped · осталось ${items.size - i - 1}")
+                    delay(1000); left--
+                }
+                requests = 0
+                breakAt = nextBreakAt()
+            } else if (pre == null && i < items.lastIndex) {
                 val lo = s.pauseMinSec.coerceAtLeast(2)
                 val hi = s.pauseMaxSec.coerceAtLeast(lo)
                 var left = Random.nextInt(lo, hi + 1)

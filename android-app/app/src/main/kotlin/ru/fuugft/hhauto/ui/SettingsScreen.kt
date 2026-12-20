@@ -118,6 +118,15 @@ fun SettingsScreen(app: App, openSearch: () -> Unit) {
             NumberField("до, с", s.pauseMaxSec, Modifier.weight(1f)) { v -> app.repo.settings { it.copy(pauseMaxSec = v.coerceIn(2, 900)) } }
         }
         NumberField("Блок: откликов за одно нажатие", s.batchSize, Modifier.fillMaxWidth()) { v -> app.repo.settings { it.copy(batchSize = v.coerceIn(1, 500)) } }
+        Text("Перерыв: после каждых N откликов (0 — без перерывов), длительность в минутах. Оба значения выбираются случайно в диапазоне.", style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NumberField("Каждые от", s.breakEveryMin, Modifier.weight(1f)) { v -> app.repo.settings { it.copy(breakEveryMin = v.coerceIn(0, 500)) } }
+            NumberField("до", s.breakEveryMax, Modifier.weight(1f)) { v -> app.repo.settings { it.copy(breakEveryMax = v.coerceIn(0, 500)) } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NumberField("Перерыв от, мин", s.breakMinMinutes, Modifier.weight(1f)) { v -> app.repo.settings { it.copy(breakMinMinutes = v.coerceIn(1, 180)) } }
+            NumberField("до, мин", s.breakMaxMinutes, Modifier.weight(1f)) { v -> app.repo.settings { it.copy(breakMaxMinutes = v.coerceIn(1, 240)) } }
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Откликаться на вакансии в других странах", Modifier.weight(1f))
             Switch(checked = s.relocationConfirm, onCheckedChange = { c -> app.repo.settings { it.copy(relocationConfirm = c) } })

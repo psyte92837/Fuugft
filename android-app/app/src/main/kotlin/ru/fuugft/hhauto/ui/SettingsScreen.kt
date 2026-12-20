@@ -127,6 +127,10 @@ fun SettingsScreen(app: App, openSearch: () -> Unit) {
             NumberField("Перерыв от, мин", s.breakMinMinutes, Modifier.weight(1f)) { v -> app.repo.settings { it.copy(breakMinMinutes = v.coerceIn(1, 180)) } }
             NumberField("до, мин", s.breakMaxMinutes, Modifier.weight(1f)) { v -> app.repo.settings { it.copy(breakMaxMinutes = v.coerceIn(1, 240)) } }
         }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("После капчи до конца дня — щадящий режим (паузы ×2, перерыв каждые 5–7)", Modifier.weight(1f))
+            Switch(checked = s.gentleAfterCaptcha, onCheckedChange = { c -> app.repo.settings { it.copy(gentleAfterCaptcha = c) } })
+        }
         NumberField("Напомнить о капче через, мин (0 — не напоминать)", s.captchaReminderMin, Modifier.fillMaxWidth()) { v -> app.repo.settings { it.copy(captchaReminderMin = v.coerceIn(0, 1440)) } }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Откликаться на вакансии в других странах", Modifier.weight(1f))

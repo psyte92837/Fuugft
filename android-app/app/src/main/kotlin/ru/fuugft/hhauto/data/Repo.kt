@@ -45,6 +45,8 @@ data class Settings(
     val breakMaxMinutes: Int = 10,
     /** Напомнить о непройденной капче через столько минут (0 — не напоминать). */
     val captchaReminderMin: Int = 63,
+    /** После капчи до конца дня: паузы ×2 и перерыв каждые 5–7 откликов. */
+    val gentleAfterCaptcha: Boolean = true,
     /** Фильтр по названию: слова через запятую (см. core TitleFilter). */
     val titleInclude: String = "",
     val titleExclude: String = "",
@@ -70,6 +72,8 @@ data class CaptchaPause(val vacancyId: String, val url: String, val title: Strin
 @Serializable
 data class AppData(
     val captcha: CaptchaPause? = null,
+    /** Щадящий режим действует до этого момента (мс), см. Settings.gentleAfterCaptcha. */
+    val gentleUntil: Long = 0,
     val settings: Settings = Settings(),
     val list: List<Item> = emptyList(),
     val listSearchUrl: String? = null,

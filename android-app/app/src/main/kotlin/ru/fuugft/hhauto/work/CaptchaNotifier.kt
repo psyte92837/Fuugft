@@ -47,6 +47,13 @@ object CaptchaNotifier {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(open)
             .setAutoCancel(true)
+            .apply {
+                // В напоминании — кнопка «Продолжить»: решение продолжать принимает человек нажатием.
+                // Если hh.ru всё ещё требует проверку, первый же отклик снова поставит паузу.
+                if (reminder) addAction(0, "Продолжить", PendingIntent.getForegroundService(
+                    ctx, 5, Intent(ctx, HhWorkService::class.java).setAction(HhWorkService.ACTION_RESUME),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            }
             .build()
         runCatching { NotificationManagerCompat.from(ctx).notify(ID, n) }
     }

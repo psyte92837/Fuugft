@@ -39,6 +39,10 @@ class HhWorkService : Service() {
             app.jobs.cancel()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_RESUME && !app.jobs.isRunning()) {
+            ru.fuugft.hhauto.data.FileLog.w("CAPTCHA", "пользователь нажал «Продолжить» в уведомлении")
+            app.actions.applyChecked()
+        }
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
         ServiceCompat.startForeground(this, PROGRESS_ID, progress(app.jobs.busy.value ?: "Запуск…"), type)
         if (wakeLock == null) {
@@ -110,6 +114,7 @@ class HhWorkService : Service() {
         private const val PROGRESS_ID = 1001
         private const val DONE_ID = 1002
         private const val ACTION_STOP = "ru.fuugft.hhauto.STOP"
+        const val ACTION_RESUME = "ru.fuugft.hhauto.RESUME"
 
         fun createChannels(ctx: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

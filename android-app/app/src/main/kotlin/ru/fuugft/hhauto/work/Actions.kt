@@ -115,8 +115,15 @@ class Actions(private val app: App) {
         var sent = 0
         var skipped = 0
         var failsInRow = 0
+        val gentle = s.gentleAfterCaptcha && d.gentleUntil > System.currentTimeMillis()
+        if (gentle) FileLog.w("APPLY", "щадящий режим после капчи: паузы ×2, перерыв каждые 5–7 откликов")
+        val pauseK = if (gentle) 2 else 1
         // Длинный перерыв после каждых N запросов к hh.ru (N и длительность — случайно в диапазонах из настроек).
-        fun nextBreakAt() = if (s.breakEveryMin <= 0) Int.MAX_VALUE else Random.nextInt(s.breakEveryMin, maxOf(s.breakEveryMin, s.breakEveryMax) + 1)
+        fun nextBreakAt() = when {
+            gentle -> Random.nextInt(5, 8)
+            s.breakEveryMin <= 0 -> Int.MAX_VALUE
+            else -> Random.nextInt(s.breakEveryMin, maxOf(s.breakEveryMin, s.breakEveryMax) + 1)
+        }
         var requests = 0
         var breakAt = nextBreakAt()
         try {
@@ -138,7 +145,10 @@ class Actions(private val app: App) {
             if (status == ApplyStatus.CAPTCHA) {
                 // Человек в цикле: вакансию не отмечаем обработанной, ставим паузу и зовём пользователя.
                 val pause = CaptchaPause(v.id, v.url, v.name, now())
-                repo.update { it.copy(captcha = pause) }
+                val endOfDay = java.util.Calendar.getInstance().apply {
+                    set(java.util.Calendar.HOUR_OF_DAY, 23); set(java.util.Calendar.MINUTE, 59); set(java.util.Calendar.SECOND, 59)
+                }.timeInMillis
+                repo.update { it.copy(captcha = pause, gentleUntil = if (s.gentleAfterCaptcha) endOfDay else it.gentleUntil) }
                 FileLog.w("CAPTCHA", "капча на ${v.url} — отклики приостановлены, ждём пользователя")
                 CaptchaNotifier.show(app, pause, reminder = false)
                 CaptchaNotifier.scheduleReminder(app, s.captchaReminderMin)
@@ -154,7 +164,7 @@ class Actions(private val app: App) {
                 if (failsInRow >= 5) throw StopException("5 ошибок подряд — остановлено. Возможно, исчерпан дневной лимит откликов hh.ru или изменилась страница. Отправлено: $sent. Подробности — в «Журнале».")
             } else failsInRow = 0
             if (pre == null) requests++
-            if (pre == null && i < items.lastIndex && requests >= breakAt) {
+            if (pre == null && i < items.lastIndex && requests >= breakAt && (gentle || s.breakEveryMin > 0)) {
                 val loM = s.breakMinMinutes.coerceAtLeast(1)
                 val hiM = s.breakMaxMinutes.coerceAtLeast(loM)
                 var left = Random.nextInt(loM * 60, hiM * 60 + 1)
@@ -166,8 +176,8 @@ class Actions(private val app: App) {
                 requests = 0
                 breakAt = nextBreakAt()
             } else if (pre == null && i < items.lastIndex) {
-                val lo = s.pauseMinSec.coerceAtLeast(2)
-                val hi = s.pauseMaxSec.coerceAtLeast(lo)
+                val lo = s.pauseMinSec.coerceAtLeast(2) * pauseK
+                val hi = s.pauseMaxSec.coerceAtLeast(s.pauseMinSec.coerceAtLeast(2)) * pauseK
                 var left = Random.nextInt(lo, hi + 1)
                 while (left > 0) { progress("Пауза $left с · отправлено $sent · пропущено $skipped · осталось ${items.size - i - 1}"); delay(1000); left-- }
             }

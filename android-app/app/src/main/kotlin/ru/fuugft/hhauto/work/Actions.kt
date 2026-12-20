@@ -95,7 +95,31 @@ class Actions(private val app: App) {
         "Найдено резюме: ${list.size}" + if (list.size > 1) ". Отметьте нужное галочкой." else ""
     }
 
-    fun applyChecked() = app.jobs.launch("Отклики") { progress ->
+    private val controller by lazy { ApplyController(loader.webView(), repo.applyScript(), repo.selectorsJson()) }
+    private val directScript by lazy { app.assets.open("hh_apply_direct.js").bufferedReader().use { it.readText() } }
+
+    /** Картинка капчи для окна в приложении: ключ и data:URL; null — нет/загружается. */
+    val captchaImage = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, String>?>(null)
+
+    /** Запросить у hh.ru новую картинку капчи (проверку проходит пользователь в окне приложения). */
+    fun loadCaptchaImage() = app.jobs.launch("Капча: загрузка картинки", background = false) {
+        captchaImage.value = null
+        val o = controller.captchaImage(directScript)
+        if (o.status != "CAPTCHA_IMAGE" || o.image.isBlank()) throw StopException("Не удалось загрузить картинку капчи: ${o.detail}. Попробуйте ещё раз или пройдите проверку на вакансии во вкладке «Поиск».")
+        captchaImage.value = o.captchaKey to o.image
+        null
+    }
+
+    /** Пользователь ввёл текст с картинки: отправляем отклик на вакансию с капчей и продолжаем блок. */
+    fun submitCaptcha(text: String) {
+        val p = repo.data.value.captcha ?: return
+        val key = captchaImage.value?.first ?: return
+        captchaImage.value = null
+        FileLog.w("CAPTCHA", "пользователь ввёл ответ на капчу (${text.length} симв.)")
+        applyChecked(ApplyController.CaptchaAnswer(p.vacancyId, key, text.trim(), p.state))
+    }
+
+    fun applyChecked(answer: ApplyController.CaptchaAnswer? = null) = app.jobs.launch("Отклики") { progress ->
         val d = repo.data.value
         val s = d.settings
         val resume = s.resume ?: throw StopException("Выберите резюме в «Настройках».")
@@ -110,8 +134,6 @@ class Actions(private val app: App) {
         val leftAfter = allPending.size - items.size
         FileLog.w("APPLY", "=== старт откликов: ${items.size} вакансий; резюме «${resume.title}» (${resume.hash.take(6)}…); письмо: ${if (letter != null) "да, ${letter.length} симв." else "нет"}; " +
             "пауза ${s.pauseMinSec}-${s.pauseMaxSec} с; ${FileLog.deviceInfo(app)}")
-        val controller = ApplyController(loader.webView(), repo.applyScript(), repo.selectorsJson())
-        val directScript = app.assets.open("hh_apply_direct.js").bufferedReader().use { it.readText() }
         var sent = 0
         var skipped = 0
         var failsInRow = 0
@@ -132,10 +154,13 @@ class Actions(private val app: App) {
             progress("Отклик ${i + 1}/${items.size}: ${v.name}\nОтправлено $sent · пропущено $skipped")
             val pre = willSkip(v, letter != null)
             FileLog.w("APPLY", "--- ${i + 1}/${items.size} ${v.url} «${v.name}» / ${v.company}; тест=${v.userTestPresent}, письмо обязательно=${v.letterRequired}" + (pre?.let { " → пропуск без открытия: $it" } ?: ""))
+            var outcome: ru.fuugft.hhauto.core.ApplyOutcome? = null
             val (status, detail) = if (pre != null) {
                 pre to null
             } else {
-                val o = controller.runDirect(v.id, resume.hash, letter, s.relocationConfirm, directScript)
+                val o = controller.runDirect(v.id, resume.hash, letter, s.relocationConfirm, directScript,
+                    captcha = answer?.takeIf { it.vacancyId == v.id })
+                outcome = o
                 FileLog.w("APPLY", "результат ${o.status} (HTTP ${o.http}): ${o.detail}")
                 if (o.status == "LIMIT") throw StopException("hh.ru: исчерпан дневной лимит откликов. Продолжите завтра — необработанные вакансии останутся отмеченными. Отправлено: $sent.")
                 if (o.snapshot.isNotBlank()) FileLog.w("SNAPSHOT", o.snapshot)
@@ -144,7 +169,8 @@ class Actions(private val app: App) {
             }
             if (status == ApplyStatus.CAPTCHA) {
                 // Человек в цикле: вакансию не отмечаем обработанной, ставим паузу и зовём пользователя.
-                val pause = CaptchaPause(v.id, v.url, v.name, now())
+                val pause = CaptchaPause(v.id, v.url, v.name, now(), state = outcome?.captchaState.orEmpty(),
+                    kind = outcome?.captchaKind?.ifBlank { "hh" } ?: "hh", wrong = answer?.vacancyId == v.id)
                 val endOfDay = java.util.Calendar.getInstance().apply {
                     set(java.util.Calendar.HOUR_OF_DAY, 23); set(java.util.Calendar.MINUTE, 59); set(java.util.Calendar.SECOND, 59)
                 }.timeInMillis
@@ -152,7 +178,8 @@ class Actions(private val app: App) {
                 FileLog.w("CAPTCHA", "капча на ${v.url} — отклики приостановлены, ждём пользователя")
                 CaptchaNotifier.show(app, pause, reminder = false)
                 CaptchaNotifier.scheduleReminder(app, s.captchaReminderMin)
-                throw StopException("Отклики на паузе: hh.ru просит подтвердить, что вы не робот. На вкладке «Поиск» нажмите «Открыть вакансию», затем «Откликнуться» и пройдите проверку. После этого — «Продолжить». Отправлено в этом блоке: $sent.")
+                app.openCaptcha.value = true // если приложение открыто — сразу показать окно капчи
+                throw StopException(if (pause.wrong) "Текст с картинки не подошёл — введите новый." else "Отклики на паузе: hh.ru просит подтвердить, что вы не робот. Введите текст с картинки в окне приложения — блок продолжится сам. Отправлено в этом блоке: $sent.", quiet = true)
             }
             if (status == ApplyStatus.CANCELLED) break
             if (status == ApplyStatus.LOGIN) throw StopException("hh.ru просит войти в аккаунт. Войдите во вкладке «Поиск» и запустите снова. Отправлено: $sent.")

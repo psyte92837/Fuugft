@@ -20,7 +20,7 @@ import ru.fuugft.hhauto.core.SearchCollect
 import ru.fuugft.hhauto.core.Vacancy
 import java.io.File
 
-class StopException(message: String) : Exception(message)
+class StopException(message: String, val quiet: Boolean = false) : Exception(message)
 
 @Serializable
 data class Settings(
@@ -67,7 +67,11 @@ data class Item(
 
 /** Отклики приостановлены капчей на этой вакансии; ждём, пока пользователь пройдёт проверку. */
 @Serializable
-data class CaptchaPause(val vacancyId: String, val url: String, val title: String, val at: Long)
+data class CaptchaPause(
+    val vacancyId: String, val url: String, val title: String, val at: Long,
+    /** Из ответа hh.ru — нужно, чтобы отправить отклик с ответом на капчу. */
+    val state: String = "", val kind: String = "hh", val wrong: Boolean = false,
+)
 
 @Serializable
 data class AppData(

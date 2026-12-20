@@ -135,19 +135,35 @@ class ApplyController(
      * доступны), но без скриптов hh.ru. Страница вакансии в скрытом браузере сама перезагружалась
      * по кругу и обрывала запросы (лог 20.12, «Failed to fetch»), поэтому её больше не открываем.
      */
-    suspend fun runDirect(vacancyId: String, resumeHash: String, letter: String?, relocationConfirm: Boolean, directScript: String): ApplyOutcome {
+    data class CaptchaAnswer(val vacancyId: String, val key: String, val text: String, val state: String)
+
+    /** Получить картинку капчи (CAPTCHA_IMAGE с captchaKey и image). */
+    suspend fun captchaImage(directScript: String): ApplyOutcome {
+        web.webViewClient = client
+        web.webChromeClient = chrome
+        direct = true
+        if (!ensureQuietPage()) return ApplyOutcome("UNKNOWN", detail = "страница hh.ru не загрузилась")
+        val result = CompletableDeferred<ApplyOutcome>()
+        pending = result
+        web.evaluateJavascript(directScript + "\n;window.hhCaptchaImage(); void 0;", null)
+        val o = withTimeoutOrNull(30_000) { result.await() } ?: ApplyOutcome("UNKNOWN", detail = "картинка капчи не загрузилась за 30 с")
+        pending = null
+        return o
+    }
+
+    suspend fun runDirect(vacancyId: String, resumeHash: String, letter: String?, relocationConfirm: Boolean, directScript: String, captcha: CaptchaAnswer? = null): ApplyOutcome {
         web.webViewClient = client
         web.webChromeClient = chrome
         direct = true
         active = null
-        var o = attemptDirect(vacancyId, resumeHash, letter, relocationConfirm, directScript)
+        var o = attemptDirect(vacancyId, resumeHash, letter, relocationConfirm, directScript, captcha)
         if (o.status == "UNKNOWN" && (o.detail.contains("Failed to fetch") || o.detail.contains("NetworkError") || o.detail.contains("не загрузилась"))) {
             // Сетевой обрыв: повторяем один раз. Повтор начинается с проверки — если отклик
             // всё-таки ушёл, hh.ru ответит alreadyApplied, и второго отклика не будет.
             FileLog.w("APPLY", "сетевая ошибка (${o.detail}) — повтор через 3 с")
             delay(3000)
             quietLoaded = false
-            o = attemptDirect(vacancyId, resumeHash, letter, relocationConfirm, directScript)
+            o = attemptDirect(vacancyId, resumeHash, letter, relocationConfirm, directScript, captcha)
         }
         return o
     }
@@ -174,7 +190,7 @@ class ApplyController(
         return ok
     }
 
-    private suspend fun attemptDirect(vacancyId: String, resumeHash: String, letter: String?, relocationConfirm: Boolean, directScript: String): ApplyOutcome {
+    private suspend fun attemptDirect(vacancyId: String, resumeHash: String, letter: String?, relocationConfirm: Boolean, directScript: String, captcha: CaptchaAnswer?): ApplyOutcome {
         if (!ensureQuietPage()) return ApplyOutcome("UNKNOWN", detail = "страница hh.ru не загрузилась за 30 с")
         val result = CompletableDeferred<ApplyOutcome>()
         pending = result
@@ -183,6 +199,7 @@ class ApplyController(
             put("resumeHash", resumeHash)
             letter?.let { put("letter", it) }
             put("relocationConfirm", relocationConfirm)
+            if (captcha != null) put("captcha", buildJsonObject { put("key", captcha.key); put("text", captcha.text); put("state", captcha.state) })
         }
         web.evaluateJavascript(directScript + "\n;window.hhApplyDirect($opts); void 0;", null)
         val o = withTimeoutOrNull(40_000) { result.await() }

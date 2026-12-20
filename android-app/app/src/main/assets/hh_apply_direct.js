@@ -25,6 +25,35 @@
   }
   function parse(t) { try { return JSON.parse(t); } catch (e) { return null; } }
   function isCaptcha(j) { return !!j && typeof j === 'object' && ('hhcaptcha' in j || 'recaptcha' in j || 'captcha' in j); }
+  /** Капча hh.ru (картинка с текстом) или чужая (recaptcha) — для второй окно приложения не подходит. */
+  function captchaResult(j, http) {
+    var h = j.hhcaptcha || {}, rc = j.recaptcha || {};
+    return {
+      status: 'CAPTCHA', http: http,
+      captchaState: h.captchaState || rc.captchaState || '',
+      captchaKind: j.hhcaptcha ? 'hh' : (j.recaptcha ? 'recaptcha' : 'other'),
+      detail: h.captchaError || rc.captchaError ? 'неверный текст с картинки' : '',
+    };
+  }
+
+  /**
+   * Новая картинка капчи (как на сайте: POST /captcha?lang=RU → key, GET /captcha/picture?key=…).
+   * Результат: { status: 'CAPTCHA_IMAGE', captchaKey, image: data:URL }.
+   */
+  window.hhCaptchaImage = async function () {
+    try {
+      var k = await fetch('/captcha?lang=RU', { method: 'POST', credentials: 'include', headers: { Accept: 'application/json', 'X-Xsrftoken': xsrf() } });
+      var kj = parse(await k.text());
+      if (!kj || !kj.key) return post({ status: 'UNKNOWN', detail: 'hh.ru не выдал капчу: HTTP ' + k.status });
+      var img = await fetch('/captcha/picture?key=' + encodeURIComponent(kj.key), { credentials: 'include' });
+      var blob = await img.blob();
+      var url = await new Promise(function (res, rej) { var fr = new FileReader(); fr.onload = function () { res(fr.result); }; fr.onerror = rej; fr.readAsDataURL(blob); });
+      log('картинка капчи: HTTP ' + img.status + ', ' + blob.size + ' байт');
+      return post({ status: 'CAPTCHA_IMAGE', captchaKey: kj.key, image: url });
+    } catch (e) {
+      return post({ status: 'UNKNOWN', detail: 'картинка капчи: ' + e });
+    }
+  };
 
   /** Код ошибки hh.ru → статус приложения. */
   function byError(code, letter) {
@@ -57,7 +86,7 @@
       var gt = await g.text();
       var gj = parse(gt);
       log('проверка: HTTP ' + g.status + ' type=' + (gj && gj.type) + (gj ? '' : ' (не JSON: ' + gt.slice(0, 200) + ')'));
-      if (isCaptcha(gj)) return post({ status: 'CAPTCHA', http: g.status });
+      if (isCaptcha(gj)) return post(captchaResult(gj, g.status));
       if (gj && gj.type) {
         var pre = byError(gj.type, o.letter);
         if (pre) { pre.http = g.status; return post(pre); }
@@ -80,6 +109,8 @@
         hhtmFromLabel: '',
         hhtmSourceLabel: '',
       };
+      // Ответ пользователя на капчу — те же поля, что добавляет сайт (captchaKey, captchaText, captchaState).
+      if (o.captcha) { f.captchaKey = o.captcha.key; f.captchaText = o.captcha.text; f.captchaState = o.captcha.state; log('отправляю с ответом на капчу'); }
       Object.keys(f).forEach(function (k) { fd.append(k, f[k]); });
       var r = await fetch('/applicant/vacancy_response/popup', {
         method: 'POST', body: fd, credentials: 'include',
@@ -88,7 +119,7 @@
       var rt = await r.text();
       var rj = parse(rt);
       log('отклик: HTTP ' + r.status + ' ' + rt.slice(0, 400));
-      if (isCaptcha(rj)) return post({ status: 'CAPTCHA', http: r.status });
+      if (isCaptcha(rj)) return post(captchaResult(rj, r.status));
       if (r.ok && !(rj && (rj.error || (rj.type && byError(rj.type, o.letter))))) {
         return post({ status: 'SENT', http: r.status, detail: rj && rj.topic_id ? 'topic ' + rj.topic_id : '' });
       }

@@ -48,7 +48,7 @@ class Jobs(private val app: App) {
                 res?.let { toast(it) }
             } catch (e: StopException) {
                 lastResult = "Стоп: ${e.message}"
-                toast(e.message); app.repo.log("Стоп: ${e.message}")
+                if (!e.quiet) toast(e.message); app.repo.log("Стоп: ${e.message}")
             } catch (e: CancellationException) {
                 lastResult = "Остановлено"
                 app.repo.log("Остановлено: $label")

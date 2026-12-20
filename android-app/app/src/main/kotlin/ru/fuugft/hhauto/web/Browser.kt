@@ -27,9 +27,21 @@ class Browser(private val appContext: Context, private val debug: Boolean) {
     fun view(): WebView = web ?: WebView(ctx).also { w ->
         w.setupForHh(debug)
         w.webViewClient = object : WebViewClient() {
-            override fun onPageStarted(view: WebView, u: String, favicon: Bitmap?) { _url.value = u; _loading.value = true }
+            override fun onPageStarted(view: WebView, u: String, favicon: Bitmap?) { _url.value = u; _loading.value = true; ru.fuugft.hhauto.data.FileLog.w("BROWSER", "открываю $u") }
+            override fun onReceivedHttpError(view: WebView, request: android.webkit.WebResourceRequest, r: android.webkit.WebResourceResponse) {
+                if (request.url.path?.contains("vacancy_response") == true || request.url.path?.contains("captcha") == true || request.isForMainFrame)
+                    ru.fuugft.hhauto.data.FileLog.w("BROWSER", "HTTP ${r.statusCode} ${request.method} ${request.url}")
+            }
             override fun onPageFinished(view: WebView, u: String) { _url.value = u; _loading.value = false; CookieManager.getInstance().flush() }
             override fun doUpdateVisitedHistory(view: WebView, u: String, isReload: Boolean) { _url.value = u }
+        }
+        // Без WebChromeClient сайт не может показывать свои диалоги; ошибки страницы пишем в лог.
+        w.webChromeClient = object : android.webkit.WebChromeClient() {
+            override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
+                if (m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR && !m.message().contains("chrome-extension"))
+                    ru.fuugft.hhauto.data.FileLog.w("BROWSER", "консоль: ${m.message().take(300)}")
+                return true
+            }
         }
         w.loadUrl("https://hh.ru/search/vacancy?text=&area=113")
         web = w

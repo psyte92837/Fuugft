@@ -34,7 +34,7 @@ object CaptchaNotifier {
 
     fun show(ctx: Context, p: CaptchaPause, reminder: Boolean) {
         val text = (if (reminder) "Отклики всё ещё на паузе. " else "Отклики приостановлены. ") +
-            "Откройте приложение, пройдите проверку на вакансии «${p.title}» и нажмите «Продолжить»."
+            "Нажмите, чтобы ввести текст с картинки — после этого отклики продолжатся."
         val open = PendingIntent.getActivity(
             ctx, 3, Intent(ctx, MainActivity::class.java).putExtra(EXTRA_CAPTCHA, true)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),

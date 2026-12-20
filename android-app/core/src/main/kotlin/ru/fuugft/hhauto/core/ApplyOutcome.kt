@@ -21,6 +21,11 @@ data class ApplyOutcome(
     val snapshot: String = "",
     /** HTTP-код ответа hh.ru (прямой режим). */
     val http: Int = 0,
+    /** Капча: состояние из ответа hh.ru, вид (hh/recaptcha), ключ и картинка (data:URL). */
+    val captchaState: String = "",
+    val captchaKind: String = "",
+    val captchaKey: String = "",
+    val image: String = "",
 ) {
     companion object {
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }

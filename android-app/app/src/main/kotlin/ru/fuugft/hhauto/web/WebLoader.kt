@@ -119,8 +119,25 @@ class WebLoader(private val context: Context, private val debug: Boolean, privat
         ru.fuugft.hhauto.data.FileLog.w("LOAD", "открываю $url")
         prevUrl = w.url
         w.stopLoading()
+        // Метка на старой странице: событие «загружено» может прийти от прерванной старой загрузки
+        // уже с новым адресом (лог 21.12 14:33 — прочитан профиль вместо выдачи). Читаем, только когда метки нет.
+        val marked = CompletableDeferred<Unit>()
+        w.evaluateJavascript("window.__hhOldPage=true;1") { marked.complete(Unit) }
+        withTimeoutOrNull(2_000) { marked.await() }
         w.loadUrl(url)
+        val deadline = System.currentTimeMillis() + timeoutMs
         val finalUrl = withTimeoutOrNull(timeoutMs) { finished.await() } ?: return@withContext LoadResult(w.url ?: url, null)
+        while (true) {
+            val st = CompletableDeferred<String?>()
+            w.evaluateJavascript("(function(){return window.__hhOldPage?'old':document.readyState})()") { st.complete(it) }
+            val v = decodeJsResult(withTimeoutOrNull(5_000) { st.await() })
+            if (v != null && v != "old" && v != "loading") break
+            if (System.currentTimeMillis() > deadline) {
+                ru.fuugft.hhauto.data.FileLog.w("LOAD", "новая страница не открылась вовремя: $url (состояние $v)")
+                return@withContext LoadResult(w.url ?: url, null)
+            }
+            delay(300)
+        }
         // Состояние рендерится сервером, но дадим странице мгновение на гидрацию.
         delay(400)
         val end = System.currentTimeMillis() + waitMs

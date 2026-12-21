@@ -60,6 +60,9 @@ class WebLoader(private val context: Context, private val debug: Boolean, privat
     private fun ensure(): WebView = web ?: WebView(context.applicationContext).also {
         it.setupForHh(debug, profileId())
         it.settings.loadsImagesAutomatically = false
+        // Скрытый браузер не виден, и по умолчанию система понижает приоритет его процесса —
+        // в фоне его «замораживают», и запросы откликов встают (лог 21.12 12:42). Держим приоритет.
+        if (android.os.Build.VERSION.SDK_INT >= 26) it.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         it.layout(0, 0, 1080, 2200)
         web = it
     }
@@ -107,6 +110,11 @@ class WebLoader(private val context: Context, private val debug: Boolean, privat
                 if (!finished.isCompleted && (samePage(u, url) || prevUrl == null || !samePage(u, prevUrl!!))) finished.complete(u)
             }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = false
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                ru.fuugft.hhauto.data.FileLog.w("LOAD", "процесс браузера завершён системой — пересоздаю")
+                view.post { reset() }
+                return true
+            }
         }
         ru.fuugft.hhauto.data.FileLog.w("LOAD", "открываю $url")
         prevUrl = w.url

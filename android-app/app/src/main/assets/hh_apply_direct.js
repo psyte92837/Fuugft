@@ -14,11 +14,12 @@
   if (window.hhApplyDirect) return;
 
   function log(m) { try { HhBridge.log(String(m).slice(0, 3000)); } catch (e) { /* нет моста */ } }
-  function post(r) {
+  function postRaw(r) {
     log('итог ' + r.status + (r.detail ? ' — ' + r.detail : ''));
     try { HhBridge.post(JSON.stringify(r)); } catch (e) { /* нет моста */ }
     return r;
   }
+  function post(r) { return postRaw(r); }
   function xsrf() {
     var m = document.cookie.match(/(?:^|;\s*)_xsrf=([^;]*)/);
     return m ? decodeURIComponent(m[1]) : '';
@@ -72,10 +73,12 @@
   }
 
   window.hhApplyDirect = async function (o) {
+    var id = String(o.vacancyId);
+    // Каждый итог помечаем вакансией: если ответ придёт с опозданием, приложение поймёт, к чему он.
+    var post = function (r) { r.vacancyId = id; return postRaw(r); };
     try {
       if (!/(^|\.)hh\.ru$/.test(location.hostname)) return post({ status: 'UNKNOWN', detail: 'страница не hh.ru: ' + location.hostname });
       if (location.pathname.indexOf('/account/') === 0) return post({ status: 'LOGIN', detail: location.pathname });
-      var id = String(o.vacancyId);
       var token = xsrf();
       log('старт: вакансия ' + id + ', резюме ' + String(o.resumeHash || '').slice(0, 6) + '…, письмо ' + (o.letter ? o.letter.length + ' симв.' : 'нет') + ', _xsrf ' + (token ? 'есть' : 'НЕТ'));
       if (!o.resumeHash) return post({ status: 'UNKNOWN', detail: 'не выбрано резюме' });

@@ -37,6 +37,11 @@ class ApplyController(
     private var active: Params? = null
     private var clickedOnce = false
     private var direct = false
+    private var waitingFor: String? = null
+    /** Итог, пришедший после таймаута. */
+    var onLate: ((ApplyOutcome) -> Unit)? = null
+    /** Процесс браузера завершён системой — WebView нужно пересоздать. */
+    var onGone: (() -> Unit)? = null
 
     private val client = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
@@ -47,6 +52,12 @@ class ApplyController(
             }
             override fun onReceivedHttpError(view: WebView, request: android.webkit.WebResourceRequest, r: android.webkit.WebResourceResponse) {
                 if (request.isForMainFrame) FileLog.w("PAGE", "HTTP ${r.statusCode} ${request.url}")
+            }
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                FileLog.w("PAGE", "процесс браузера завершён системой (crash=${detail.didCrash()}) — пересоздаю")
+                pending?.let { if (!it.isCompleted) it.complete(ApplyOutcome("UNKNOWN", detail = "браузер перезапущен системой")) }
+                onGone?.invoke()
+                return true
             }
             override fun onPageFinished(view: WebView, url: String) {
                 FileLog.w("PAGE", "загружена $url")
@@ -85,7 +96,9 @@ class ApplyController(
             // Завершаем напрямую: View.post у скрытого WebView в фоне может не выполниться
             // (так терялся итог в логе 20.12), а CompletableDeferred потокобезопасен.
             val o = ApplyOutcome.parse(json)
-            pending?.let { if (!it.isCompleted) it.complete(o) }
+            val p = pending
+            if (p != null && !p.isCompleted && (o.vacancyId.isEmpty() || waitingFor == null || o.vacancyId == waitingFor)) p.complete(o)
+            else onLate?.invoke(o) // ответ пришёл после таймаута (например, браузер был «заморожен» системой)
         }
     }
 
@@ -194,6 +207,7 @@ class ApplyController(
         if (!ensureQuietPage()) return ApplyOutcome("UNKNOWN", detail = "страница hh.ru не загрузилась за 30 с")
         val result = CompletableDeferred<ApplyOutcome>()
         pending = result
+        waitingFor = vacancyId
         val opts = buildJsonObject {
             put("vacancyId", vacancyId)
             put("resumeHash", resumeHash)
@@ -205,6 +219,7 @@ class ApplyController(
         val o = withTimeoutOrNull(40_000) { result.await() }
             ?: ApplyOutcome("UNKNOWN", detail = "нет ответа hh.ru за 40 с", url = web.url ?: "")
         pending = null
+        waitingFor = null
         return o
     }
 

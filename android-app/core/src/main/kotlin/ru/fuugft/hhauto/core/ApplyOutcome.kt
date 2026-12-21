@@ -26,6 +26,8 @@ data class ApplyOutcome(
     val captchaKind: String = "",
     val captchaKey: String = "",
     val image: String = "",
+    /** Вакансия, к которой относится итог (прямой режим). */
+    val vacancyId: String = "",
 ) {
     companion object {
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }

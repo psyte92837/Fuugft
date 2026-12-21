@@ -100,8 +100,24 @@ class Actions(private val app: App) {
     private val controller: ApplyController
         get() {
             val w = loader.webView()
-            return ctl?.takeIf { it.web === w } ?: ApplyController(w, repo.applyScript(), repo.selectorsJson()).also { ctl = it }
+            return ctl?.takeIf { it.web === w } ?: ApplyController(w, repo.applyScript(), repo.selectorsJson()).also { c ->
+                ctl = c
+                c.onGone = { loader.reset() }
+                c.onLate = { o -> lateResult(o) }
+            }
         }
+
+    /** Итог, пришедший после таймаута: если отклик на самом деле ушёл — исправляем статус в списке и журнале. */
+    private fun lateResult(o: ru.fuugft.hhauto.core.ApplyOutcome) {
+        FileLog.w("APPLY", "поздний ответ: ${o.status} по вакансии ${o.vacancyId} ${o.detail}")
+        if (o.status != "SENT" && o.status != "ALREADY_APPLIED") return
+        val d = repo.data.value
+        val item = d.list.firstOrNull { it.vacancy.id == o.vacancyId } ?: return
+        val resume = d.settings.resume?.hash ?: ""
+        val st = if (o.status == "SENT") ApplyStatus.SENT else ApplyStatus.ALREADY_APPLIED
+        repo.record(Application(item.vacancy.id, item.vacancy.name, item.vacancy.company, resume, st, "ответ hh.ru пришёл с опозданием", false, now()))
+        repo.log("Отклик на «${item.vacancy.name}» всё-таки ушёл (ответ пришёл с опозданием)")
+    }
 
     fun resetForProfile() { ctl = null; captchaImage.value = null }
     private val directScript by lazy { app.assets.open("hh_apply_direct.js").bufferedReader().use { it.readText() } }

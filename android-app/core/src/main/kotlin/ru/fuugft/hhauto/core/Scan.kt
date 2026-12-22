@@ -165,6 +165,8 @@ class ScanEngine(
         matches: (Vacancy) -> Boolean = { true },
         outOfTime: () -> Boolean = { false },
         progress: (requests: Int, matched: Int) -> Unit = { _, _ -> },
+        /** Вакансии очередной страницы — чтобы сохранять найденное сразу, а не в конце. */
+        onPage: (List<Vacancy>) -> Unit = {},
     ): Result {
         val found = LinkedHashMap<String, Vacancy>()
         val problems = mutableListOf<String>()
@@ -183,6 +185,7 @@ class ScanEngine(
             val r = raw?.let { HhParser.parseSearch(it, now) }
                 ?: throw IOException("на странице hh.ru нет данных выдачи: ${describePage(html)}")
             r.vacancies.forEach { found[it.id] = it }
+            onPage(r.vacancies)
             progress(requests, matched())
             return r
         }
@@ -259,22 +262,32 @@ class ScanEngine(
             return "https://hh.ru/search/vacancy?" + q.joinToString("&") { (k, v) -> k + "=" + URLEncoder.encode(v, "UTF-8") }
         }
 
-        /** Добавить результат сканирования к сохранённому. */
+        /**
+         * Добавить вакансии страницы к сохранённым (сканирование с началом at): новые подходящие — в начало,
+         * уже сохранённые обновляются (отклики, зарплата), даже если фильтр они больше не проходят. Повторный вызов безопасен.
+         */
+        fun mergeItems(d: ScanData, vs: List<Vacancy>, s: ScanSettings, spec: String, at: Long): ScanData {
+            val seen = vs.associateBy { it.id }
+            val known = d.items.mapTo(HashSet()) { it.vacancy.id }
+            val updated = d.items.map { i -> seen[i.vacancy.id]?.let { i.copy(vacancy = it, lastSeen = at) } ?: i }
+            val budget = if (s.maxFound > 0) s.maxFound - d.items.count { it.firstSeen == at } else Int.MAX_VALUE
+            val fresh = vs.distinctBy { it.id }.filter { it.id !in known && ScanFilter.reject(it, s, d.ignored, at) == null }
+                .take(budget.coerceAtLeast(0)).map { ScanItem(it, spec, at, at) }
+            return d.copy(items = fresh + updated)
+        }
+
+        /** Итог сканирования: дописать вакансии, убрать устаревшие и игнорируемые, записать в журнал. */
         fun merge(d: ScanData, r: Result, s: ScanSettings, spec: String, at: Long, tookSec: Long, scheduled: Boolean): ScanData {
             val dropped = sortedMapOf<String, Int>()
-            val seen = r.vacancies.associateBy { it.id }
             val good = r.vacancies.filter { v ->
                 val why = ScanFilter.reject(v, s, d.ignored, at)
                 if (why != null) dropped.merge(why, 1, Int::plus)
                 why == null
             }
-            val known = d.items.associateBy { it.vacancy.id }
-            // Уже сохранённые обновляем (отклики, зарплата), даже если фильтр они больше не проходят.
-            val old = d.items.map { i -> seen[i.vacancy.id]?.let { i.copy(vacancy = it, lastSeen = at) } ?: i }
-                .filter { it.lastSeen >= at - s.keepDays * 86400L && !ScanFilter.isIgnored(it.vacancy, d.ignored) }
-            val added = good.filter { it.id !in known }.let { if (s.maxFound > 0) it.take(s.maxFound) else it }.map { ScanItem(it, spec, at, at) }
-            val run = ScanRun(at, tookSec, scheduled, spec, r.requests, r.vacancies.size, good.size, added.size, dropped, r.problem)
-            return d.copy(items = added + old, runs = (d.runs + run).takeLast(300))
+            val m = mergeItems(d, r.vacancies, s, spec, at)
+            val items = m.items.filter { it.lastSeen >= at - s.keepDays * 86400L && !ScanFilter.isIgnored(it.vacancy, d.ignored) }
+            val run = ScanRun(at, tookSec, scheduled, spec, r.requests, r.vacancies.size, good.size, items.count { it.firstSeen == at }, dropped, r.problem)
+            return m.copy(items = items, runs = (d.runs + run).takeLast(300))
         }
     }
 }

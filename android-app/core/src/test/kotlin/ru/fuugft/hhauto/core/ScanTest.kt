@@ -137,6 +137,15 @@ class ScanTest {
         assertEquals(now, d1.items.first { it.vacancy.id == "new" }.firstSeen)
         val run = d1.runs.single()
         assertEquals(1, run.added); assertEquals(2, run.matched); assertEquals(mapOf("откликов 400+" to 1), run.dropped)
+        // постраничное сохранение даёт тот же итог, повтор не дублирует
+        val p1 = ScanEngine.mergeItems(d0, listOf(v("new")), s, "IT", now)
+        val p2 = ScanEngine.mergeItems(p1, listOf(v("old", responses = 50), v("new"), v("busy", responses = 900)), s, "IT", now)
+        assertEquals(listOf("new", "old"), p2.items.map { it.vacancy.id })
+        assertEquals(d1.items.map { it.vacancy.id }, ScanEngine.merge(p2, r, s, "IT", now, 5, false).items.map { it.vacancy.id })
+        assertEquals(1, ScanEngine.merge(p2, r, s, "IT", now, 5, false).runs.last().added)
+        // предел maxFound учитывает уже сохранённые в этом сканировании
+        val lim = ScanEngine.mergeItems(ScanEngine.mergeItems(ScanData(), listOf(v("a"), v("b")), s.copy(maxFound = 3), "IT", now), listOf(v("c"), v("d")), s.copy(maxFound = 3), "IT", now)
+        assertEquals(3, lim.items.size)
         // старое, не встречавшееся дольше keepDays, удаляется
         val d2 = ScanEngine.merge(d1, ScanEngine.Result(emptyList(), 1, "", false), s.copy(keepDays = 1), "IT", now + 2 * 86400, 1, true)
         assertTrue(d2.items.isEmpty())

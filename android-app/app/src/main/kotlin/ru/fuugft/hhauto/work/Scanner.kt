@@ -176,13 +176,27 @@ object Scanner {
             var msg = "Сканирование: $label"
             _progress.value = msg
             report(msg)
-            val result = engine.scan(s, roles, started,
-                matches = { ScanFilter.reject(it, s, d0.ignored, started) == null },
-                outOfTime = outOfTime,
-                progress = { req, found -> msg = "Сканирование: запросов $req, подходящих $found"; _progress.value = msg },
-            )
+            val partial = LinkedHashMap<String, ru.fuugft.hhauto.core.Vacancy>()
+            var requests = 0
+            val result = try {
+                engine.scan(s, roles, started,
+                    matches = { ScanFilter.reject(it, s, d0.ignored, started) == null },
+                    outOfTime = outOfTime,
+                    progress = { req, found -> requests = req; msg = "Сканирование: запросов $req, подходящих $found"; _progress.value = msg },
+                    // Сохраняем сразу: список «Найденные» обновляется по ходу, и найденное не пропадёт при остановке.
+                    onPage = { vs -> vs.forEach { partial[it.id] = it }; store.update { ScanEngine.mergeItems(it, vs, s, label, started) } },
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    val took = System.currentTimeMillis() / 1000 - started
+                    store.update { ScanEngine.merge(it, ScanEngine.Result(partial.values.toList(), requests, "остановлено", false), s, label, started, took, scheduled) }
+                    store.flush()
+                    FileLog.w("SCAN", "остановлено: сохранено найденное до остановки (${partial.size} получено)")
+                }
+                throw e
+            }
             val took = System.currentTimeMillis() / 1000 - started
-            store.update { ScanEngine.merge(it, result, it.settings, label, started, took, scheduled) }
+            store.update { ScanEngine.merge(it, result, s, label, started, took, scheduled) }
             store.flush()
             val run = store.data.value.runs.last()
             FileLog.w("SCAN", "итог: запросов ${run.requests}, получено ${run.scanned}, подходят ${run.matched}, новых ${run.added}, отсеяно ${run.dropped}; ${run.problem.ifBlank { "без ошибок" }}")

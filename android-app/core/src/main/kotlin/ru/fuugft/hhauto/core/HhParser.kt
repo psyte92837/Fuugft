@@ -68,8 +68,8 @@ object HhParser {
         }
         return Vacancy(
             id = id,
-            name = v.str("name").orEmpty(),
-            company = company?.str("visibleName") ?: company?.str("name").orEmpty(),
+            name = unescape(v.str("name").orEmpty()),
+            company = unescape(company?.str("visibleName") ?: company?.str("name").orEmpty()),
             companyId = company?.str("id"),
             area = v.obj("area")?.str("name").orEmpty(),
             salaryFrom = comp?.long("from"),

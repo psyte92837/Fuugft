@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -80,34 +81,38 @@ fun ScanScreen(app: App, openSearch: () -> Unit) {
     val progress by Scanner.progress.collectAsStateWithLifecycle()
     val data by app.scan.data.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
+    // При прокрутке списка вниз шапка прячется — больше места для вакансий.
+    var collapsed by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        Card(Modifier.fillMaxWidth().padding(8.dp)) {
-            Column(Modifier.padding(12.dp)) {
-                val s = data.settings
-                Text(app.scan.spec(s.specId)?.name ?: "Специализация не выбрана", fontWeight = FontWeight.SemiBold)
-                Text(ScanFilter.describe(s) + (if (s.maxFound > 0) ", до ${s.maxFound}" else ""), style = MaterialTheme.typography.bodySmall)
-                val last = data.runs.lastOrNull()
-                Text(
-                    (last?.let { "Последнее: ${time(it.at)} · новых ${it.added}" } ?: "Ещё не сканировали") + " · расписание: " + Scanner.scheduleText(s),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Spacer(Modifier.height(6.dp))
-                if (progress != null) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+        androidx.compose.animation.AnimatedVisibility(visible = !collapsed || tab != ScanTab.FOUND) {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    val s = data.settings
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(progress.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { Scanner.stop(ctx) }) { Text("Стоп") }
+                        Column(Modifier.weight(1f)) {
+                            Text(app.scan.spec(s.specId)?.name ?: "Специализация не выбрана", fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val last = data.runs.lastOrNull()
+                            Text(ScanFilter.describe(s) + (if (s.maxFound > 0) ", до ${s.maxFound}" else "") + " · " +
+                                (last?.let { "последнее ${time(it.at)}, новых ${it.added}" } ?: "ещё не сканировали") + " · расписание: " + Scanner.scheduleText(s),
+                                style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (progress != null) TextButton(onClick = { Scanner.stop(ctx) }) { Text("Стоп") }
+                        else Button(onClick = { Scanner.scanNow(ctx) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)) { Text("Сканировать") }
                     }
-                } else {
-                    Button(onClick = { Scanner.scanNow(ctx) }, Modifier.fillMaxWidth()) { Text("Сканировать сейчас") }
+                    if (progress != null) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+                        Text(progress.orEmpty(), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    }
                 }
             }
         }
+        if (collapsed && tab == ScanTab.FOUND && progress != null) LinearProgressIndicator(Modifier.fillMaxWidth())
         TabRow(selectedTabIndex = tab.ordinal) {
             ScanTab.entries.forEach { t -> Tab(selected = tab == t, onClick = { tab = t }, text = { Text(t.title) }) }
         }
         when (tab) {
-            ScanTab.FOUND -> Found(app, openSearch)
+            ScanTab.FOUND -> Found(app, openSearch) { collapsed = it }
             ScanTab.RUNS -> Runs(app, data.runs)
             ScanTab.SETTINGS -> ScanSettingsView(app)
         }
@@ -116,7 +121,10 @@ fun ScanScreen(app: App, openSearch: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Found(app: App, openSearch: () -> Unit) {
+private fun Found(app: App, openSearch: () -> Unit, onCollapse: (Boolean) -> Unit) {
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scrolled by remember { androidx.compose.runtime.derivedStateOf { listState.firstVisibleItemIndex > 0 } }
+    androidx.compose.runtime.LaunchedEffect(scrolled) { onCollapse(scrolled) }
     val data by app.scan.data.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     var show by rememberSaveable { mutableStateOf(Show.ALL) }
@@ -151,7 +159,7 @@ private fun Found(app: App, openSearch: () -> Unit) {
             (if (n < ids.size) ". Уже были в списке: ${ids.size - n}" else "") + ".\nОтклики запускаются там кнопкой «Откликнуться», блоками по размеру из «Настроек»."
     }
     Column(Modifier.fillMaxSize()) {
-        FlowRow(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Show.entries.forEach { s ->
                 val n = when (s) { Show.ALL -> data.items.size; Show.NEW -> data.items.count { last > 0 && it.firstSeen >= last }; Show.NOT_SENT -> data.items.count { it.sentAt == 0L } }
                 FilterChip(selected = show == s, onClick = { show = s }, label = { Text("${s.title} $n") })
@@ -163,15 +171,16 @@ private fun Found(app: App, openSearch: () -> Unit) {
                 }
             }
         }
-        FlowRow(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TextButton(onClick = { selected = if (selected.size == list.size) emptySet() else list.map { it.vacancy.id }.toSet() }) {
+        val small = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(contentPadding = small, onClick = { selected = if (selected.size == list.size) emptySet() else list.map { it.vacancy.id }.toSet() }) {
                 Text(if (selected.isNotEmpty() && selected.size == list.size) "Снять все" else "Отметить все")
             }
-            Button(enabled = selected.isNotEmpty(), onClick = { send(selected) }) { Text("В отклики: ${selected.size}") }
+            Button(enabled = selected.isNotEmpty(), contentPadding = small, onClick = { send(selected) }) { Text("В отклики: ${selected.size}") }
             val next = list.filter { it.sentAt == 0L }.take(batch).map { it.vacancy.id }
-            OutlinedButton(enabled = next.isNotEmpty(), onClick = { send(next) }) { Text("Следующие ${next.size} в отклики") }
+            OutlinedButton(enabled = next.isNotEmpty(), contentPadding = small, onClick = { send(next) }) { Text("Следующие ${next.size} в отклики") }
             Column {
-                OutlinedButton(enabled = list.isNotEmpty(), onClick = { exportMenu = true }) { Text("Отчёт") }
+                OutlinedButton(enabled = list.isNotEmpty(), contentPadding = small, onClick = { exportMenu = true }) { Text("Отчёт") }
                 DropdownMenu(exportMenu, { exportMenu = false }) {
                     val chosen = list.filter { it.vacancy.id in selected }
                     ReportFormat.entries.forEach { f ->
@@ -194,7 +203,7 @@ private fun Found(app: App, openSearch: () -> Unit) {
                 Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,
             )
         }
-        LazyColumn(Modifier.weight(1f)) {
+        LazyColumn(Modifier.weight(1f), state = listState) {
             items(list, key = { it.vacancy.id }) { item ->
                 ScanRow(app, item, isNew = last > 0 && item.firstSeen >= last, checked = item.vacancy.id in selected) { c ->
                     selected = if (c) selected + item.vacancy.id else selected - item.vacancy.id
@@ -263,23 +272,26 @@ private fun ScanRow(app: App, item: ScanItem, isNew: Boolean, checked: Boolean, 
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     var confirmIgnore by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().clickable { onCheck(!checked) }.padding(end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = checked, onCheckedChange = onCheck)
+    Row(Modifier.fillMaxWidth().clickable { onCheck(!checked) }.padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalMinimumInteractiveComponentSize provides 36.dp) {
+            Checkbox(checked = checked, onCheckedChange = onCheck)
+        }
         Column(Modifier.weight(1f)) {
             Text(v.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(listOf(v.company, v.area).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(listOf(v.company, v.area, v.salaryText().ifBlank { "без зарплаты" }).filter { it.isNotBlank() }.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val r = v.totalResponses
-            Text(
-                listOf(v.salaryText().ifBlank { "без зарплаты" }, r?.let { "откликов $it" }.orEmpty(), EXPERIENCE[v.experience].orEmpty(), age(v.publishedAt))
-                    .filter { it.isNotBlank() }.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = when { r == null -> Color.Unspecified; r < 50 -> Color(0xFF1B8A3A); r >= 200 -> MaterialTheme.colorScheme.error; else -> Color.Unspecified },
-            )
             val tags = listOfNotNull(if (isNew) "новая" else null, if (item.sentAt > 0) "в откликах" else null, if (v.userTestPresent) "тест" else null, if (v.letterRequired) "письмо обяз." else null)
-            if (tags.isNotEmpty()) Text(tags.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Row {
+                Text(listOf(r?.let { "откликов $it" }.orEmpty(), EXPERIENCE[v.experience].orEmpty(), age(v.publishedAt)).filter { it.isNotBlank() }.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                    color = when { r == null -> Color.Unspecified; r < 50 -> Color(0xFF1B8A3A); r >= 200 -> MaterialTheme.colorScheme.error; else -> Color.Unspecified })
+                if (tags.isNotEmpty()) Text(" · " + tags.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         Column {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Действия") }
+            IconButton(onClick = { menu = true }, modifier = Modifier.width(36.dp)) { Icon(Icons.Filled.MoreVert, "Действия") }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem(text = { Text("Открыть на hh.ru") }, onClick = {
                     menu = false; runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(v.url))) }

@@ -27,6 +27,21 @@ object HhParser {
         json.parseToJsonElement(raw.trim()) as? JsonObject
     }.getOrNull()
 
+    private val stateRe = Regex("<template[^>]*id=\"HH-Lux-InitialState\"[^>]*>")
+    private val entityRe = Regex("&(?:#(\\d+)|#x([0-9a-fA-F]+)|(amp|lt|gt|quot|apos|nbsp));")
+
+    /** Состояние из исходного HTML (без браузера): там JSON лежит с HTML-экранированием, снимаем его за один проход. */
+    fun stateFromHtml(html: String): String? {
+        val m = stateRe.find(html) ?: return null
+        val end = html.indexOf("</template>", m.range.last)
+        if (end < 0) return null
+        return entityRe.replace(html.substring(m.range.last + 1, end)) { e ->
+            val (dec, hex, name) = e.destructured
+            val code = dec.toIntOrNull() ?: hex.toIntOrNull(16)
+            Regex.escapeReplacement(if (code != null) String(Character.toChars(code)) else entities["&$name;"] ?: "&")
+        }.let { it }
+    }
+
     data class SearchPage(val total: Int?, val vacancies: List<Vacancy>)
 
     fun parseSearch(raw: String, now: Long = System.currentTimeMillis() / 1000): SearchPage? {

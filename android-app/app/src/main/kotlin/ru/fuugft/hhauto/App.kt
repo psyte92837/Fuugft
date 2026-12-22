@@ -17,8 +17,12 @@ class App : Application() {
     val actions: Actions by lazy { Actions(this) }
     val browser: Browser by lazy { Browser(this, BuildConfig.DEBUG) { profiles.activeId } }
     val jobs: Jobs by lazy { Jobs(this) }
+    /** Сканер вакансий: данные общие для всех аккаунтов. */
+    val scan: ru.fuugft.hhauto.data.ScanStore by lazy { ru.fuugft.hhauto.data.ScanStore(this) }
     /** Открыть вакансию с капчей во встроенном браузере (из уведомления). */
     val openCaptcha = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** Открыть вкладку по имени Tab (из уведомления). */
+    val openTab = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
     /** Переключить аккаунт: данные, вход (профиль WebView) и оба браузера. Только когда ничего не выполняется. */
     fun switchProfile(id: String): Boolean {
@@ -51,5 +55,6 @@ class App : Application() {
         ru.fuugft.hhauto.data.FileLog.w("APP", "запуск: " + ru.fuugft.hhauto.data.FileLog.deviceInfo(this))
         HhWorkService.createChannels(this)
         ru.fuugft.hhauto.work.CaptchaNotifier.createChannel(this)
+        ru.fuugft.hhauto.work.Scanner.createChannel(this)
     }
 }

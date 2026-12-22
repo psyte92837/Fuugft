@@ -1,0 +1,234 @@
+package ru.fuugft.hhauto.work
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
+import ru.fuugft.hhauto.App
+import ru.fuugft.hhauto.BuildConfig
+import ru.fuugft.hhauto.R
+import ru.fuugft.hhauto.core.HhHttp
+import ru.fuugft.hhauto.core.ScanEngine
+import ru.fuugft.hhauto.core.ScanFilter
+import ru.fuugft.hhauto.core.ScanItem
+import ru.fuugft.hhauto.core.ScanSettings
+import ru.fuugft.hhauto.data.FileLog
+import ru.fuugft.hhauto.data.Item
+import ru.fuugft.hhauto.ui.MainActivity
+import java.util.Calendar
+import java.util.concurrent.TimeUnit
+
+/** Сканер вакансий: ручной и плановый запуск через WorkManager, отправка найденных в отклики. */
+object Scanner {
+    private const val WORK_NOW = "scan-now"
+    private const val WORK_PERIODIC = "scan-periodic"
+    const val CHANNEL = "scan"
+    private const val NOTIFY_PROGRESS = 2001
+    private const val NOTIFY_DONE = 2002
+
+    private val mutex = Mutex()
+    private val _progress = MutableStateFlow<String?>(null)
+    /** Текст прогресса, пока идёт сканирование. */
+    val progress: StateFlow<String?> = _progress
+
+    fun createChannel(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 26) return
+        ctx.getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel(CHANNEL, "Сканер вакансий", NotificationManager.IMPORTANCE_DEFAULT))
+    }
+
+    private val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
+    fun scanNow(ctx: Context) {
+        if (_progress.value != null) return
+        _progress.value = "Запуск…"
+        WorkManager.getInstance(ctx).enqueueUniqueWork(
+            WORK_NOW, ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<ScanWorker>().setConstraints(net).setInputData(workDataOf("scheduled" to false)).build(),
+        )
+    }
+
+    fun stop(ctx: Context) {
+        WorkManager.getInstance(ctx).cancelUniqueWork(WORK_NOW)
+        _progress.value = null
+    }
+
+    /** Поставить или снять расписание по настройкам. */
+    fun reschedule(ctx: Context, s: ScanSettings) {
+        val wm = WorkManager.getInstance(ctx)
+        if (!s.scheduleOn) {
+            wm.cancelUniqueWork(WORK_PERIODIC)
+            FileLog.w("SCAN", "расписание выключено")
+            return
+        }
+        val hours = s.intervalHours.coerceIn(1, 24).toLong()
+        val delayMin = if (hours >= 24) minutesUntil(s.dailyMinute) else 1L
+        val req = PeriodicWorkRequestBuilder<ScanWorker>(hours, TimeUnit.HOURS)
+            .setConstraints(net)
+            .setInitialDelay(delayMin, TimeUnit.MINUTES)
+            .setInputData(workDataOf("scheduled" to true))
+            .build()
+        wm.enqueueUniquePeriodicWork(WORK_PERIODIC, ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE, req)
+        FileLog.w("SCAN", "расписание: каждые $hours ч, первый запуск через $delayMin мин")
+    }
+
+    fun minutesUntil(minuteOfDay: Int): Long {
+        val c = Calendar.getInstance()
+        val nowMin = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
+        val d = (minuteOfDay - nowMin + 1440) % 1440
+        return if (d == 0) 1440L else d.toLong()
+    }
+
+    fun scheduleText(s: ScanSettings): String = when {
+        !s.scheduleOn -> "выключено"
+        s.intervalHours >= 24 -> "раз в день в %02d:%02d".format(s.dailyMinute / 60, s.dailyMinute % 60)
+        else -> "каждые ${s.intervalHours} ч"
+    }
+
+    /**
+     * Само сканирование. Обычные HTTP-запросы к публичной выдаче hh.ru, без входа в аккаунт,
+     * с паузой 2–4 с между страницами. Капча или 403 — остановка, расписание выключается.
+     */
+    suspend fun run(app: App, scheduled: Boolean, report: suspend (String) -> Unit, outOfTime: () -> Boolean): String {
+        if (!mutex.tryLock()) return "Сканирование уже идёт"
+        try {
+            val store = app.scan
+            val d0 = store.data.value
+            val s = d0.settings
+            val spec = store.spec(s.specId)
+            val roles = (if (s.roleIds.isEmpty()) spec?.roles?.map { it.id } else s.roleIds.toList()).orEmpty()
+            if (roles.isEmpty()) return "Не выбрана специализация"
+            val label = spec?.name ?: s.specId
+            val started = System.currentTimeMillis() / 1000
+            FileLog.w("SCAN", "старт (${if (scheduled) "по расписанию" else "вручную"}): $label, профессий ${roles.size}; ${ScanFilter.describe(s)}; до ${s.maxFound}")
+            val http = HhHttp("HHOtkliki/${BuildConfig.VERSION_NAME} (Android; vacancy scanner)")
+            val engine = ScanEngine(
+                fetch = { url -> FileLog.w("SCAN", "GET $url"); withContext(Dispatchers.IO) { http.get(url) } },
+                pause = { delay(2000L + (0..2000).random()) },
+                log = { FileLog.w("SCAN", it) },
+            )
+            var msg = "Сканирование: $label"
+            report(msg)
+            val result = engine.scan(s, roles, started,
+                matches = { ScanFilter.reject(it, s, d0.ignored, started) == null },
+                outOfTime = outOfTime,
+                progress = { req, found -> msg = "Сканирование: запросов $req, подходящих $found"; _progress.value = msg },
+            )
+            val took = System.currentTimeMillis() / 1000 - started
+            store.update { ScanEngine.merge(it, result, it.settings, label, started, took, scheduled) }
+            store.flush()
+            val run = store.data.value.runs.last()
+            FileLog.w("SCAN", "итог: запросов ${run.requests}, получено ${run.scanned}, подходят ${run.matched}, новых ${run.added}, отсеяно ${run.dropped}; ${run.problem.ifBlank { "без ошибок" }}")
+            if (result.blocked) {
+                store.settings { it.copy(scheduleOn = false) }
+                reschedule(app, store.data.value.settings)
+                return "hh.ru ограничил доступ: ${result.problem}. Сканирование остановлено, расписание выключено. Откройте hh.ru во вкладке «Поиск», при необходимости пройдите проверку, затем включите расписание снова."
+            }
+            return buildString {
+                append("Новых: ${run.added}, подходят: ${run.matched}, получено: ${run.scanned}")
+                if (run.problem.isNotBlank()) append(". ").append(run.problem)
+            }
+        } finally {
+            _progress.value = null
+            mutex.unlock()
+        }
+    }
+
+    /** Отправить вакансии в список откликов активного аккаунта (вкладка «Поиск»). Возвращает, сколько добавлено. */
+    fun sendToApply(app: App, ids: Collection<String>): Int {
+        val now = System.currentTimeMillis() / 1000
+        val items = app.scan.data.value.items.filter { it.vacancy.id in ids }
+        val letter = app.repo.data.value.settings.letterEnabled
+        var added = 0
+        app.repo.update { d ->
+            val known = d.list.map { it.vacancy.id }.toSet()
+            val fresh = items.filter { it.vacancy.id !in known }.map { Item(it.vacancy, checked = app.actions.willSkip(it.vacancy, letter) == null) }
+            added = fresh.size
+            d.copy(list = d.list + fresh)
+        }
+        app.scan.update { d -> d.copy(items = d.items.map { if (it.vacancy.id in ids && it.sentAt == 0L) it.copy(sentAt = now) else it }) }
+        FileLog.w("SCAN", "в отклики: выбрано ${ids.size}, добавлено $added (аккаунт ${app.profiles.activeId})")
+        return added
+    }
+
+    fun ignoreCompany(app: App, item: ScanItem) {
+        val v = item.vacancy
+        app.scan.update { d ->
+            val c = ru.fuugft.hhauto.core.IgnoredCompany(v.companyId, v.company)
+            if (d.ignored.any { it.id == c.id && it.name == c.name }) d
+            else d.copy(ignored = d.ignored + c, items = d.items.filterNot { ScanFilter.isIgnored(it.vacancy, listOf(c)) })
+        }
+        FileLog.w("SCAN", "компания в игноре: ${v.company} (${v.companyId})")
+    }
+
+    // ---- уведомления ----
+    private fun openApp(ctx: Context) = PendingIntent.getActivity(
+        ctx, 2, Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, "SCAN").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    fun progressNotification(ctx: Context, text: String) = NotificationCompat.Builder(ctx, CHANNEL)
+        .setSmallIcon(R.drawable.ic_stat).setContentTitle("Сканер вакансий").setContentText(text)
+        .setOngoing(true).setOnlyAlertOnce(true).setSilent(true).setContentIntent(openApp(ctx)).build()
+
+    fun notifyDone(ctx: Context, text: String) {
+        runCatching {
+            NotificationManagerCompat.from(ctx).notify(NOTIFY_DONE, NotificationCompat.Builder(ctx, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat).setContentTitle("Сканер вакансий").setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(openApp(ctx)).build())
+        }
+    }
+
+    fun foregroundInfo(ctx: Context, text: String) =
+        if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(NOTIFY_PROGRESS, progressNotification(ctx, text), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else ForegroundInfo(NOTIFY_PROGRESS, progressNotification(ctx, text))
+}
+
+class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext as App
+        val scheduled = inputData.getBoolean("scheduled", false)
+        val started = System.currentTimeMillis()
+        // Уведомление с прогрессом снимает 10-минутный предел фоновой работы. Из фона Android 12+ может не разрешить — тогда без него.
+        val fg = runCatching { setForeground(Scanner.foregroundInfo(app, "Сканирование…")); true }
+            .onFailure { FileLog.w("SCAN", "без уведомления-прогресса: $it") }.getOrDefault(false)
+        val result = runCatching {
+            Scanner.run(app, scheduled,
+                report = { if (fg) runCatching { setForeground(Scanner.foregroundInfo(app, it)) } },
+                outOfTime = { !fg && System.currentTimeMillis() - started > 8 * 60_000 },
+            )
+        }.getOrElse { e ->
+            if (e is kotlinx.coroutines.CancellationException) { FileLog.w("SCAN", "остановлено"); throw e }
+            FileLog.w("SCAN", "ошибка: $e"); "Ошибка сканирования: ${e.message ?: e}"
+        }
+        val s = app.scan.data.value
+        val added = s.runs.lastOrNull()?.takeIf { it.at * 1000 >= started - 1000 }?.added ?: 0
+        if (!scheduled || added > 0 && s.settings.notifyNew || result.contains("ограничил") || result.startsWith("Ошибка")) {
+            Scanner.notifyDone(app, result)
+        }
+        app.jobs.toast(if (scheduled) null else result)
+        return Result.success()
+    }
+}

@@ -1,0 +1,295 @@
+package ru.fuugft.hhauto.core
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.Serializable
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+/** Специализация (раздел сферы) и её профессии из справочника hh.ru. */
+@Serializable
+data class Role(val id: String, val name: String)
+
+@Serializable
+data class Specialization(val id: String, val name: String, val roles: List<Role>)
+
+val EXPERIENCE = linkedMapOf(
+    "noExperience" to "без опыта", "between1And3" to "1–3 года", "between3And6" to "3–6 лет", "moreThan6" to "6+ лет",
+)
+val WORK_FORMATS = linkedMapOf(
+    "REMOTE" to "удалённо", "HYBRID" to "гибрид", "ON_SITE" to "в офисе", "FIELD_WORK" to "разъездной",
+)
+
+/** Настройки сканера. По умолчанию: айти, удалённо, Россия, 10 дней, менее 400 откликов, с зарплатой и без. */
+@Serializable
+data class ScanSettings(
+    val specId: String = "11",
+    /** Профессии внутри специализации; пусто — все. */
+    val roleIds: Set<String> = emptySet(),
+    val text: String = "",
+    /** Регион hh.ru; пусто — все страны. */
+    val area: String = "113",
+    val formats: Set<String> = setOf("REMOTE"),
+    val experience: Set<String> = emptySet(),
+    val days: Int = 10,
+    /** Оставлять вакансии, где откликов меньше этого числа; 0 — без ограничения. */
+    val maxResponses: Int = 400,
+    val onlyWithSalary: Boolean = false,
+    /** Минимальная зарплата, ₽; 0 — не важно. Вакансии без зарплаты и в другой валюте не отсекает. */
+    val minSalary: Long = 0,
+    val titleInclude: String = "",
+    val titleExclude: String = "",
+    val skipTests: Boolean = false,
+    val skipLetterRequired: Boolean = false,
+    /** Сканировать, пока не наберётся столько подходящих (прошедших фильтры) вакансий; 0 — все. */
+    val maxFound: Int = 400,
+    /** Порция для «Следующие N в отклики». */
+    val sendBatch: Int = 50,
+    /** Предел запросов к hh.ru за одно сканирование. */
+    val maxPages: Int = 150,
+    /** Сколько дней хранить вакансию после того, как она последний раз встретилась. */
+    val keepDays: Int = 30,
+    val scheduleOn: Boolean = false,
+    /** Интервал в часах; 24 — раз в день в dailyMinute. */
+    val intervalHours: Int = 24,
+    /** Время ежедневного запуска, минут от полуночи. */
+    val dailyMinute: Int = 9 * 60,
+    val notifyNew: Boolean = true,
+)
+
+@Serializable
+data class IgnoredCompany(val id: String?, val name: String)
+
+@Serializable
+data class ScanItem(
+    val vacancy: Vacancy,
+    val spec: String,
+    val firstSeen: Long,
+    val lastSeen: Long,
+    /** Отправлена в список откликов (вкладка «Поиск»). */
+    val sentAt: Long = 0,
+)
+
+/** Запись журнала сканера. */
+@Serializable
+data class ScanRun(
+    val at: Long,
+    val tookSec: Long,
+    val scheduled: Boolean,
+    val spec: String,
+    val requests: Int,
+    /** Уникальных вакансий получено с hh.ru. */
+    val scanned: Int,
+    /** Прошли фильтры. */
+    val matched: Int,
+    val added: Int,
+    val dropped: Map<String, Int> = emptyMap(),
+    /** Пусто — сканирование прошло полностью. */
+    val problem: String = "",
+)
+
+@Serializable
+data class ScanData(
+    val settings: ScanSettings = ScanSettings(),
+    val items: List<ScanItem> = emptyList(),
+    val ignored: List<IgnoredCompany> = emptyList(),
+    val runs: List<ScanRun> = emptyList(),
+) {
+    /** Начало последнего сканирования, где что-то получено: вакансии с таким firstSeen — новые. */
+    val lastScanAt: Long get() = runs.lastOrNull { it.scanned > 0 }?.at ?: 0
+}
+
+/** hh.ru ограничил доступ (капча или 403) — сканирование прекращаем, расписание ставим на паузу. */
+class ScanBlockedException(message: String) : IOException(message)
+
+object ScanFilter {
+    fun isIgnored(v: Vacancy, ignored: List<IgnoredCompany>): Boolean = ignored.any {
+        if (it.id != null && v.companyId != null) it.id == v.companyId else it.name.isNotBlank() && it.name.equals(v.company, ignoreCase = true)
+    }
+
+    /** Причина отсева или null, если вакансия подходит. */
+    fun reject(v: Vacancy, s: ScanSettings, ignored: List<IgnoredCompany>, now: Long): String? {
+        val top = maxOf(v.salaryFrom ?: 0, v.salaryTo ?: 0)
+        val responses = v.totalResponses
+        val published = v.publishedAt
+        return when {
+            isIgnored(v, ignored) -> "компания в игноре"
+            published != null && published < now - s.days * 86400L -> "старше ${s.days} дн."
+            s.maxResponses > 0 && responses != null && responses >= s.maxResponses -> "откликов ${s.maxResponses}+"
+            s.onlyWithSalary && top == 0L -> "без зарплаты"
+            s.minSalary > 0 && top > 0 && v.currency in setOf(null, "RUR", "RUB") && top < s.minSalary -> "зарплата ниже"
+            !TitleFilter.matches(v.name, s.titleInclude, s.titleExclude) -> "по названию"
+            s.skipTests && v.userTestPresent -> "с тестом"
+            s.skipLetterRequired && v.letterRequired -> "нужно письмо"
+            else -> null
+        }
+    }
+
+    /** Фильтры словами — для журнала и отчётов. */
+    fun describe(s: ScanSettings): String = listOfNotNull(
+        s.formats.mapNotNull { WORK_FORMATS[it] }.joinToString("/").ifBlank { null },
+        "за ${s.days} дн.",
+        if (s.maxResponses > 0) "менее ${s.maxResponses} откликов" else null,
+        if (s.onlyWithSalary) "только с зарплатой" else null,
+        if (s.minSalary > 0) "от %,d ₽".format(s.minSalary).replace(',', ' ').replace('\u00a0', ' ') else null,
+        s.experience.mapNotNull { EXPERIENCE[it] }.joinToString("/").ifBlank { null }?.let { "опыт: $it" },
+        s.text.trim().ifBlank { null }?.let { "запрос «$it»" },
+        s.titleInclude.trim().ifBlank { null }?.let { "в названии: $it" },
+        s.titleExclude.trim().ifBlank { null }?.let { "кроме: $it" },
+        if (s.skipTests) "без тестов" else null,
+        if (s.skipLetterRequired) "без обязательного письма" else null,
+    ).joinToString(", ")
+}
+
+/**
+ * Обход выдачи hh.ru по специализации. Выдача показывает не больше 2000 вакансий на запрос,
+ * поэтому большой запрос делится пополам по профессиям, а одна большая профессия — по опыту.
+ */
+class ScanEngine(
+    /** Загрузить страницу: HTML или null, если такой страницы нет (404). */
+    private val fetch: suspend (url: String) -> String?,
+    private val pause: suspend () -> Unit,
+    private val log: (String) -> Unit = {},
+) {
+    data class Result(val vacancies: List<Vacancy>, val requests: Int, val problem: String, val blocked: Boolean)
+
+    private data class Part(val roles: List<String>, val experience: List<String>)
+
+    /**
+     * matches — проходит ли вакансия фильтры: по ним считается предел s.maxFound.
+     * Пока предел не больше 2000, запрос не делится, и вакансии идут от новых к старым по всей сфере.
+     */
+    suspend fun scan(
+        s: ScanSettings, roles: List<String>, now: Long,
+        matches: (Vacancy) -> Boolean = { true },
+        outOfTime: () -> Boolean = { false },
+        progress: (requests: Int, matched: Int) -> Unit = { _, _ -> },
+    ): Result {
+        val found = LinkedHashMap<String, Vacancy>()
+        val problems = mutableListOf<String>()
+        var requests = 0
+        var blocked = false
+        val queue = ArrayDeque(listOf(Part(roles, s.experience.toList())))
+        fun matched() = found.values.count(matches)
+        fun enough() = s.maxFound > 0 && matched() >= s.maxFound
+        val split = s.maxFound == 0 || s.maxFound > LIMIT
+
+        suspend fun page(p: Part, n: Int): HhParser.SearchPage? {
+            if (requests > 0) pause()
+            requests++
+            val html = fetch(url(s, p.roles, p.experience, n)) ?: return null
+            val r = HhParser.stateFromHtml(html)?.let { HhParser.parseSearch(it, now) }
+                ?: throw IOException("на странице hh.ru нет данных выдачи")
+            r.vacancies.forEach { found[it.id] = it }
+            progress(requests, matched())
+            return r
+        }
+        fun stop(): String? = when {
+            requests >= s.maxPages -> "достигнут предел запросов (${s.maxPages})"
+            outOfTime() -> "вышло время, отведённое системой на фоновую работу"
+            else -> null
+        }
+
+        try {
+            while (queue.isNotEmpty()) {
+                if (enough()) break
+                stop()?.let { problems += it; queue.clear() }
+                val p = queue.removeFirstOrNull() ?: break
+                val first = page(p, 0) ?: continue
+                val total = first.total ?: first.vacancies.size
+                log("профессий ${p.roles.size}, опыт ${p.experience.ifEmpty { listOf("любой") }}: $total вакансий")
+                if (split && total > LIMIT && p.roles.size > 1) {
+                    val half = p.roles.size / 2
+                    queue.addFirst(p.copy(roles = p.roles.drop(half)))
+                    queue.addFirst(p.copy(roles = p.roles.take(half)))
+                    continue
+                }
+                if (split && total > LIMIT && p.experience.size != 1) {
+                    p.experience.ifEmpty { EXPERIENCE.keys.toList() }.reversed().forEach { queue.addFirst(p.copy(experience = listOf(it))) }
+                    continue
+                }
+                val pages = (minOf(total, LIMIT) + PER_PAGE - 1) / PER_PAGE
+                for (n in 1 until pages) {
+                    if (enough()) break
+                    val why = stop()
+                    if (why != null) { problems += why; queue.clear(); break }
+                    val r = page(p, n) ?: break
+                    if (r.vacancies.isEmpty()) break
+                }
+                if (total > LIMIT && !enough()) problems += "hh.ru показывает не больше $LIMIT вакансий на запрос (здесь $total)"
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ScanBlockedException) {
+            blocked = true
+            problems += e.message.orEmpty()
+        } catch (e: IOException) {
+            problems += e.message ?: e.toString()
+        }
+        return Result(found.values.toList(), requests, problems.distinct().joinToString("; "), blocked)
+    }
+
+    companion object {
+        const val LIMIT = 2000
+        const val PER_PAGE = 100
+
+        fun url(s: ScanSettings, roles: List<String>, experience: List<String>, page: Int): String {
+            val q = buildList {
+                if (s.text.isNotBlank()) add("text" to s.text.trim())
+                if (s.area.isNotBlank()) add("area" to s.area)
+                roles.forEach { add("professional_role" to it) }
+                s.formats.forEach { add("work_format" to it) }
+                experience.forEach { add("experience" to it) }
+                if (s.onlyWithSalary) add("only_with_salary" to "true")
+                add("search_period" to s.days.toString())
+                add("order_by" to "publication_time")
+                add("items_on_page" to PER_PAGE.toString())
+                add("page" to page.toString())
+            }
+            return "https://hh.ru/search/vacancy?" + q.joinToString("&") { (k, v) -> k + "=" + URLEncoder.encode(v, "UTF-8") }
+        }
+
+        /** Добавить результат сканирования к сохранённому. */
+        fun merge(d: ScanData, r: Result, s: ScanSettings, spec: String, at: Long, tookSec: Long, scheduled: Boolean): ScanData {
+            val dropped = sortedMapOf<String, Int>()
+            val seen = r.vacancies.associateBy { it.id }
+            val good = r.vacancies.filter { v ->
+                val why = ScanFilter.reject(v, s, d.ignored, at)
+                if (why != null) dropped.merge(why, 1, Int::plus)
+                why == null
+            }
+            val known = d.items.associateBy { it.vacancy.id }
+            // Уже сохранённые обновляем (отклики, зарплата), даже если фильтр они больше не проходят.
+            val old = d.items.map { i -> seen[i.vacancy.id]?.let { i.copy(vacancy = it, lastSeen = at) } ?: i }
+                .filter { it.lastSeen >= at - s.keepDays * 86400L && !ScanFilter.isIgnored(it.vacancy, d.ignored) }
+            val added = good.filter { it.id !in known }.let { if (s.maxFound > 0) it.take(s.maxFound) else it }.map { ScanItem(it, spec, at, at) }
+            val run = ScanRun(at, tookSec, scheduled, spec, r.requests, r.vacancies.size, good.size, added.size, dropped, r.problem)
+            return d.copy(items = added + old, runs = (d.runs + run).takeLast(300))
+        }
+    }
+}
+
+/** Обычный HTTP-запрос от имени приложения: без входа, без cookies, без подмены User-Agent под браузер. */
+class HhHttp(private val userAgent: String) {
+    fun get(url: String): String? {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 20_000
+            c.readTimeout = 40_000
+            c.setRequestProperty("User-Agent", userAgent)
+            c.setRequestProperty("Accept", "text/html")
+            c.setRequestProperty("Accept-Language", "ru")
+            val code = c.responseCode
+            val final = c.url.toString()
+            return when {
+                code == 403 || final.contains("captcha") -> throw ScanBlockedException("hh.ru ограничил доступ (HTTP $code${if (final.contains("captcha")) ", капча" else ""})")
+                code == 404 -> null
+                code != 200 -> throw IOException("hh.ru ответил HTTP $code")
+                else -> c.inputStream.bufferedReader().use { it.readText() }
+            }
+        } finally {
+            c.disconnect()
+        }
+    }
+}

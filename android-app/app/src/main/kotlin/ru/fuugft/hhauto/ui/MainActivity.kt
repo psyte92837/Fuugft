@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -37,7 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.fuugft.hhauto.App
 
-enum class Tab(val title: String) { SEARCH("Поиск"), JOURNAL("Журнал"), SETTINGS("Настройки") }
+enum class Tab(val title: String) { SEARCH("Поиск"), SCAN("Сканер"), JOURNAL("Журнал"), SETTINGS("Настройки") }
 
 private val HhColors = lightColorScheme(primary = Color(0xFFD6001C), secondary = Color(0xFF0070FF))
 
@@ -55,13 +56,17 @@ class MainActivity : ComponentActivity() {
                 .launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
         if (intent?.getBooleanExtra(ru.fuugft.hhauto.work.CaptchaNotifier.EXTRA_CAPTCHA, false) == true) app.openCaptcha.value = true
+        intent?.getStringExtra(EXTRA_TAB)?.let { app.openTab.value = it }
         setContent { MaterialTheme(colorScheme = HhColors) { Root(app) } }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(ru.fuugft.hhauto.work.CaptchaNotifier.EXTRA_CAPTCHA, false)) (application as App).openCaptcha.value = true
+        intent.getStringExtra(EXTRA_TAB)?.let { (application as App).openTab.value = it }
     }
+
+    companion object { const val EXTRA_TAB = "open_tab" }
 
     override fun onDestroy() {
         val app = application as App
@@ -78,6 +83,8 @@ fun Root(app: App) {
     val message by app.jobs.message.collectAsStateWithLifecycle()
     val openCaptcha by app.openCaptcha.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(openCaptcha) { if (openCaptcha) tab = Tab.SEARCH }
+    val openTab by app.openTab.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(openTab) { openTab?.let { n -> Tab.entries.firstOrNull { it.name == n }?.let { tab = it }; app.openTab.value = null } }
 
     Scaffold(
         bottomBar = {
@@ -85,7 +92,7 @@ fun Root(app: App) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t, onClick = { tab = t },
-                        icon = { Icon(when (t) { Tab.SEARCH -> Icons.Filled.Search; Tab.JOURNAL -> Icons.Filled.List; Tab.SETTINGS -> Icons.Filled.Settings }, t.title) },
+                        icon = { Icon(when (t) { Tab.SEARCH -> Icons.Filled.Search; Tab.SCAN -> Icons.Filled.Refresh; Tab.JOURNAL -> Icons.Filled.List; Tab.SETTINGS -> Icons.Filled.Settings }, t.title) },
                         label = { Text(t.title) },
                     )
                 }
@@ -104,6 +111,7 @@ fun Root(app: App) {
             Box(Modifier.fillMaxSize()) {
                 when (tab) {
                     Tab.SEARCH -> SearchScreen(app)
+                    Tab.SCAN -> ScanScreen(app, openSearch = { tab = Tab.SEARCH })
                     Tab.JOURNAL -> JournalScreen(app)
                     Tab.SETTINGS -> SettingsScreen(app, openSearch = { tab = Tab.SEARCH })
                 }

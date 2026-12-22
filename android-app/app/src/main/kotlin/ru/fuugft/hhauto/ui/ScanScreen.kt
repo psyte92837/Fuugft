@@ -463,6 +463,8 @@ private fun ScanSettingsView(app: App) {
         Toggle("Только с зарплатой", s.onlyWithSalary) { c -> set { it.copy(onlyWithSalary = c) } }
         Num("Зарплата от, ₽ (0 — не важно)", s.minSalary.toInt()) { v -> set { it.copy(minSalary = v.toLong()) } }
         Txt("В названии есть хотя бы одно (через запятую)", s.titleInclude) { t -> set { it.copy(titleInclude = t) } }
+        Toggle("Искать эти слова сразу на hh.ru (по названию)", s.titleToSearch) { c -> set { it.copy(titleToSearch = c) } }
+        Hint("hh.ru сам отдаёт только вакансии с этими словами в названии — меньше страниц и упора в предел 2000. Работает, если «Слова в поиске» пусты. Короткие слова (ИИ, ИТ) hh.ru ищет как отдельные слова.")
         Txt("Исключить, если в названии есть", s.titleExclude) { t -> set { it.copy(titleExclude = t) } }
         Toggle("Пропускать вакансии с тестом", s.skipTests) { c -> set { it.copy(skipTests = c) } }
         Toggle("Пропускать с обязательным письмом", s.skipLetterRequired) { c -> set { it.copy(skipLetterRequired = c) } }

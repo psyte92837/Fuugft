@@ -69,6 +69,8 @@ data class ScanSettings(
     val dupMode: DupMode = DupMode.KEEP_ONE,
     /** По умолчанию браузер: на части телефонов/сетей hh.ru отвечает обычному HTTP предупреждением о VPN или соединение виснет (лог 22.12). */
     val readVia: ReadVia = ReadVia.BROWSER,
+    /** Слова «в названии есть» передавать в поиск hh.ru (по названию): меньше лишних страниц. Работает, если «слова в поиске» пусты. */
+    val titleToSearch: Boolean = true,
     /** Сканировать, пока не наберётся столько подходящих (прошедших фильтры) вакансий; 0 — все. */
     val maxFound: Int = 400,
     /** Порция для «Следующие N в отклики». */
@@ -190,7 +192,15 @@ class ScanEngine(
 ) {
     data class Result(val vacancies: List<Vacancy>, val requests: Int, val problem: String, val blocked: Boolean)
 
-    private data class Part(val roles: List<String>, val experience: List<String>)
+    /** deep — часть уже разделённого запроса: если и она больше 2000, делим её сразу. */
+    private data class Part(val roles: List<String>, val experience: List<String>, val deep: Boolean = false)
+
+    /** Разделить запрос: по профессиям пополам, одну профессию — по опыту; null — делить больше нечего. */
+    private fun splitOf(p: Part): List<Part>? = when {
+        p.roles.size > 1 -> listOf(p.copy(roles = p.roles.take(p.roles.size / 2), deep = true), p.copy(roles = p.roles.drop(p.roles.size / 2), deep = true))
+        p.experience.size != 1 -> p.experience.ifEmpty { EXPERIENCE.keys.toList() }.map { p.copy(experience = listOf(it), deep = true) }
+        else -> null
+    }
 
     /**
      * matches — проходит ли вакансия фильтры: по ним считается предел s.maxFound.
@@ -239,15 +249,9 @@ class ScanEngine(
                 val first = page(p, 0) ?: continue
                 val total = first.total ?: first.vacancies.size
                 log("профессий ${p.roles.size}, опыт ${p.experience.ifEmpty { listOf("любой") }}: $total вакансий")
-                if (split && total > LIMIT && p.roles.size > 1) {
-                    val half = p.roles.size / 2
-                    queue.addFirst(p.copy(roles = p.roles.drop(half)))
-                    queue.addFirst(p.copy(roles = p.roles.take(half)))
-                    continue
-                }
-                if (split && total > LIMIT && p.experience.size != 1) {
-                    p.experience.ifEmpty { EXPERIENCE.keys.toList() }.reversed().forEach { queue.addFirst(p.copy(experience = listOf(it))) }
-                    continue
+                if ((split || p.deep) && total > LIMIT) {
+                    val parts = splitOf(p)
+                    if (parts != null) { parts.reversed().forEach { queue.addFirst(it) }; continue }
                 }
                 val pages = (minOf(total, LIMIT) + PER_PAGE - 1) / PER_PAGE
                 for (n in 1 until pages) {
@@ -257,7 +261,14 @@ class ScanEngine(
                     val r = page(p, n) ?: break
                     if (r.vacancies.isEmpty()) break
                 }
-                if (total > LIMIT && !enough()) problems += "hh.ru показывает не больше $LIMIT вакансий на запрос (здесь $total)"
+                if (total > LIMIT && !enough() && stop() == null) {
+                    // Первые 2000 (самые свежие) пройдены, подходящих мало — добираем остальное частями запроса.
+                    val parts = if (p.deep || split) null else splitOf(p)
+                    if (parts != null) {
+                        log("пройдено $LIMIT из $total, подходящих ${matched()} — делю запрос на ${parts.size} части")
+                        parts.reversed().forEach { queue.addFirst(it) }
+                    } else problems += "hh.ru показывает не больше $LIMIT вакансий на запрос (здесь $total), делить запрос дальше некуда"
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -273,6 +284,10 @@ class ScanEngine(
     companion object {
         const val LIMIT = 2000
 
+        /** Слова «в названии есть» как запрос hh.ru: «ИИ OR "1С программист" OR аналитик». */
+        fun titleQuery(include: String): String? = include.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            .takeIf { it.isNotEmpty() }?.joinToString(" OR ") { w -> if (w.contains(' ')) "\"$w\"" else w }
+
         /** Коротко о странице без выдачи — для лога: размер, заголовок, начало текста. */
         fun describePage(html: String): String {
             val title = Regex("(?is)<title[^>]*>(.*?)</title>").find(html)?.groupValues?.get(1)?.trim()?.take(120)
@@ -284,7 +299,9 @@ class ScanEngine(
 
         fun url(s: ScanSettings, roles: List<String>, experience: List<String>, page: Int): String {
             val q = buildList {
-                if (s.text.isNotBlank()) add("text" to s.text.trim())
+                val titleQuery = if (s.titleToSearch && s.text.isBlank()) titleQuery(s.titleInclude) else null
+                if (titleQuery != null) { add("text" to titleQuery); add("search_field" to "name") }
+                else if (s.text.isNotBlank()) add("text" to s.text.trim())
                 if (s.area.isNotBlank()) add("area" to s.area)
                 roles.forEach { add("professional_role" to it) }
                 s.formats.forEach { add("work_format" to it) }

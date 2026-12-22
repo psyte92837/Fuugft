@@ -155,6 +155,28 @@ class ScanTest {
         assertTrue("6" in ScanEngine.merge(next, ScanEngine.Result(listOf(e), 1, "", false), s, "IT", now + 200, 1, false).items.map { it.vacancy.id })
     }
 
+    @Test fun splitsAfterFirst2000WhenNotEnough() = runBlocking {
+        val calls = mutableListOf<String>()
+        // всего 3000 по двум профессиям (1500+1500); подходит только «b» — первых 2000 мало, запрос делится
+        val e = fake({ roles, _ -> roles.size * 1500 }, calls)
+        val r = e.scan(ScanSettings(maxFound = 1500), listOf("a", "b"), now, matches = { it.id.startsWith("b-") })
+        assertEquals("", r.problem)
+        assertEquals(1500, r.vacancies.count { it.id.startsWith("b-") })
+        assertEquals(20 + 15 + 15, r.requests)
+        // одна профессия и опыт: деление по опыту
+        val r2 = fake({ _, exp -> if (exp.size == 1) 600 else 3000 }, mutableListOf()).scan(ScanSettings(maxFound = 2500), listOf("a"), now, matches = { "_" !in it.id.substringAfter('-').substringBefore('-') && it.id.substringAfter('-').substringBefore('-').isNotEmpty() })
+        assertEquals("", r2.problem)
+        assertEquals(2400, r2.vacancies.count { it.id.substringAfter('-').substringBefore('-').isNotEmpty() })
+    }
+
+    @Test fun titleWordsGoToSearch() {
+        assertEquals("ИИ OR \"1С программист\" OR аналитик", ScanEngine.titleQuery("ИИ, 1С программист ,аналитик"))
+        val u = ScanEngine.url(ScanSettings(titleInclude = "ИИ, аналитик"), listOf("96"), emptyList(), 0)
+        assertTrue(u.contains("text=%D0%98%D0%98+OR+%D0%B0%D0%BD%D0%B0%D0%BB%D0%B8%D1%82%D0%B8%D0%BA") && u.contains("search_field=name"), u)
+        assertTrue(!ScanEngine.url(ScanSettings(titleInclude = "ИИ", titleToSearch = false), listOf("96"), emptyList(), 0).contains("search_field"))
+        assertTrue(ScanEngine.url(ScanSettings(titleInclude = "ИИ", text = "kotlin"), listOf("96"), emptyList(), 0).contains("text=kotlin"))
+    }
+
     @Test fun mergeKeepsNewAndUpdates() {
         val s = ScanSettings()
         val d0 = ScanData(items = listOf(ScanItem(v("old", responses = 5), "IT", now - 1000, now - 1000)))

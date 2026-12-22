@@ -139,13 +139,13 @@ object Scanner {
             val http = HhHttp("HHOtkliki/${BuildConfig.VERSION_NAME} (Android; vacancy scanner)").also { this.http = it }
             // Сначала обычный HTTP. Если hh.ru вернул страницу без выдачи (например, проверку браузера),
             // дальше читаем выдачу встроенным браузером приложения — так же, как её открывает пользователь.
-            var viaBrowser = preferBrowser
-            if (viaBrowser) FileLog.w("SCAN", "обычный HTTP в этом запуске приложения не дал выдачу — сразу встроенный браузер")
+            var viaBrowser = preferBrowser || s.readVia == ru.fuugft.hhauto.core.ReadVia.BROWSER
+            FileLog.w("SCAN", if (viaBrowser) "чтение выдачи: встроенный браузер" else "чтение выдачи: HTTP (при неудаче — браузер)")
             val engine = ScanEngine(
                 fetch = { url ->
                     if (!viaBrowser) {
                         FileLog.w("SCAN", "GET $url")
-                        val html = runCatching { withContext(Dispatchers.IO) { http.get(url) } }.getOrElse { e ->
+                        val html = runCatching { httpGet(http, url) }.getOrElse { e ->
                             if (e is ru.fuugft.hhauto.core.ScanBlockedException || e is kotlinx.coroutines.CancellationException) throw e
                             FileLog.w("SCAN", "HTTP: ${e.message}. Перехожу на встроенный браузер."); ""
                         }
@@ -219,6 +219,19 @@ object Scanner {
             http = null
             _progress.value = null
             mutex.unlock()
+        }
+    }
+
+    /**
+     * HTTP-запрос в отдельном потоке с жёстким пределом: зависшее соединение Android может не прервать
+     * даже disconnect() (лог 22.12 08:45 — запрос висел больше 2 минут). Ожидание отменяется сразу («Стоп», предел).
+     */
+    private suspend fun httpGet(http: HhHttp, url: String): String? {
+        val d = kotlinx.coroutines.CompletableDeferred<String?>()
+        Thread({ try { d.complete(http.get(url)) } catch (e: Throwable) { d.completeExceptionally(e) } }, "scan-http").apply { isDaemon = true }.start()
+        return kotlinx.coroutines.withTimeoutOrNull(25_000) { d.await() } ?: run {
+            http.abort()
+            throw java.io.IOException("hh.ru не ответил за 25 с")
         }
     }
 

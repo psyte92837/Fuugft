@@ -485,7 +485,11 @@ private fun ScanSettingsView(app: App) {
             Num("Предел запросов", s.maxPages, Modifier.weight(1f)) { v -> set { it.copy(maxPages = v.coerceIn(1, 1000)) } }
             Num("Хранить, дней", s.keepDays, Modifier.weight(1f)) { v -> set { it.copy(keepDays = v.coerceIn(1, 365)) } }
         }
-        Hint("Запрос — одна страница выдачи hh.ru (до 100 вакансий), между запросами пауза 2–4 с. Сканер читает публичную выдачу без входа в аккаунт.")
+        Head("Как читать выдачу")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ru.fuugft.hhauto.core.ReadVia.entries.forEach { m -> FilterChip(selected = s.readVia == m, onClick = { set { it.copy(readVia = m) } }, label = { Text(m.ru) }) }
+        }
+        Hint("Запрос — одна страница выдачи hh.ru (до 100 вакансий), пауза между запросами 2–4 с. «Встроенный браузер» (по умолчанию) открывает выдачу так же, как вкладка «Поиск», с вашим входом — надёжнее. «HTTP» — без браузера и быстрее, но на части сетей hh.ru отвечает на него предупреждением о VPN или не отвечает; тогда сканер сам перейдёт на браузер.")
 
         Head("Расписание")
         Toggle("Сканировать в фоне по расписанию", s.scheduleOn) { c -> setSchedule { it.copy(scheduleOn = c) } }

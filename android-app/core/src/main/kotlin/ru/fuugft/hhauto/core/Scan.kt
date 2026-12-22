@@ -41,6 +41,10 @@ object Dups {
     }
 }
 
+/** Как читать выдачу hh.ru. */
+@Serializable
+enum class ReadVia(val ru: String) { BROWSER("встроенный браузер"), HTTP("HTTP, при неудаче — браузер") }
+
 /** Настройки сканера. По умолчанию: айти, удалённо, Россия, 10 дней, менее 400 откликов, с зарплатой и без. */
 @Serializable
 data class ScanSettings(
@@ -63,6 +67,8 @@ data class ScanSettings(
     val skipTests: Boolean = false,
     val skipLetterRequired: Boolean = false,
     val dupMode: DupMode = DupMode.KEEP_ONE,
+    /** По умолчанию браузер: на части телефонов/сетей hh.ru отвечает обычному HTTP предупреждением о VPN или соединение виснет (лог 22.12). */
+    val readVia: ReadVia = ReadVia.BROWSER,
     /** Сканировать, пока не наберётся столько подходящих (прошедших фильтры) вакансий; 0 — все. */
     val maxFound: Int = 400,
     /** Порция для «Следующие N в отклики». */

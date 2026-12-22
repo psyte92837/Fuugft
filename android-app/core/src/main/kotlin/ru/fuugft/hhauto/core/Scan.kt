@@ -23,7 +23,7 @@ val WORK_FORMATS = linkedMapOf(
 
 /** Что делать с дублями: одна и та же вакансия компании в разных городах. */
 @Serializable
-enum class DupMode(val ru: String) { KEEP_ONE("оставлять одну"), IGNORE_COMPANY("игнорировать компанию"), OFF("не трогать") }
+enum class DupMode(val ru: String) { KEEP_ONE("показывать один раз"), IGNORE_COMPANY("компанию в игнор"), OFF("показывать все") }
 
 /** Дубли: та же компания + то же название (без города в скобках и без названия региона). */
 object Dups {
@@ -116,6 +116,10 @@ data class ScanData(
     val items: List<ScanItem> = emptyList(),
     val ignored: List<IgnoredCompany> = emptyList(),
     val runs: List<ScanRun> = emptyList(),
+    /** Уже показанные вакансии (ключ дубля → когда): другие города той же вакансии скрываются и в следующих сканированиях. */
+    val dupKeys: Map<String, Long> = emptyMap(),
+    /** Вакансии, убранные пользователем из списка: в следующих сканированиях не возвращаются. */
+    val hidden: Set<String> = emptySet(),
 ) {
     /** Начало последнего сканирования, где что-то получено: вакансии с таким firstSeen — новые. */
     val lastScanAt: Long get() = runs.lastOrNull { it.scanned > 0 }?.at ?: 0
@@ -293,10 +297,11 @@ class ScanEngine(
             val updated = d.items.map { i -> seen[i.vacancy.id]?.let { i.copy(vacancy = it, lastSeen = at) } ?: i }
             var budget = if (s.maxFound > 0) s.maxFound - d.items.count { it.firstSeen == at } else Int.MAX_VALUE
             val keys = if (s.dupMode == DupMode.OFF) HashSet() else d.items.mapNotNullTo(HashSet()) { Dups.key(it.vacancy) }
+            if (s.dupMode == DupMode.KEEP_ONE) keys += d.dupKeys.keys
             val toIgnore = LinkedHashMap<String, IgnoredCompany>()
             val fresh = mutableListOf<ScanItem>()
             for (v in vs.distinctBy { it.id }) {
-                if (v.id in known || ScanFilter.reject(v, s, d.ignored, at) != null) continue
+                if (v.id in known || v.id in d.hidden || ScanFilter.reject(v, s, d.ignored, at) != null) continue
                 val k = Dups.key(v)
                 if (s.dupMode != DupMode.OFF && k != null && !keys.add(k)) {
                     if (s.dupMode == DupMode.IGNORE_COMPANY) toIgnore[v.companyId ?: v.company] = IgnoredCompany(v.companyId, v.company)
@@ -314,10 +319,13 @@ class ScanEngine(
             if (s.dupMode == DupMode.OFF) return d
             val groups = d.items.groupBy { Dups.key(it.vacancy) ?: "id:" + it.vacancy.id }.values.filter { it.size > 1 }
             if (s.dupMode == DupMode.KEEP_ONE) {
-                if (groups.isEmpty()) return d
                 val drop = groups.flatMap { g -> val keep = g.minWith(compareBy<ScanItem>({ if (it.sentAt > 0) 0 else 1 }, { it.firstSeen })); g - keep }
                     .mapTo(HashSet()) { it.vacancy.id }
-                return d.copy(items = d.items.filterNot { it.vacancy.id in drop })
+                val items = d.items.filterNot { it.vacancy.id in drop }
+                // Запоминаем показанные: дубли из других городов не вернутся, даже если эту вакансию потом убрать из списка.
+                val remembered = d.dupKeys.toMutableMap()
+                items.forEach { i -> Dups.key(i.vacancy)?.let { k -> remembered.putIfAbsent(k, i.firstSeen) } }
+                return d.copy(items = items, dupKeys = remembered)
             }
             val add = (alsoIgnore + groups.map { IgnoredCompany(it[0].vacancy.companyId, it[0].vacancy.company) })
                 .distinctBy { it.id ?: it.name }.filter { c -> d.ignored.none { (it.id ?: it.name) == (c.id ?: c.name) } }
@@ -335,7 +343,10 @@ class ScanEngine(
                 if (why != null) dropped.merge(why, 1, Int::plus)
                 why == null
             }
-            val m = mergeItems(d, r.vacancies, s, spec, at)
+            val m0 = mergeItems(d, r.vacancies, s, spec, at)
+            // Память о дублях и скрытых храним дольше списка (вакансия на hh.ru живёт около 30 дней), но не бесконечно.
+            val memFrom = at - maxOf(s.keepDays, 60) * 86400L
+            val m = m0.copy(dupKeys = m0.dupKeys.filterValues { it >= memFrom }, hidden = m0.hidden.toList().takeLast(5000).toSet())
             val items = m.items.filter { it.lastSeen >= at - s.keepDays * 86400L && !ScanFilter.isIgnored(it.vacancy, m.ignored) }
             val run = ScanRun(at, tookSec, scheduled, spec, r.requests, r.vacancies.size, good.size, items.count { it.firstSeen == at }, dropped, r.problem)
             return m.copy(items = items, runs = (d.runs + run).takeLast(300))

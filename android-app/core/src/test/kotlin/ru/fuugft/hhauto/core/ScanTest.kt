@@ -145,6 +145,14 @@ class ScanTest {
         // уже сохранённые дубли: остаётся отправленная в отклики
         val saved = ScanData(items = listOf(ScanItem(a, "IT", now - 10, now - 10), ScanItem(b, "IT", now - 5, now - 5, sentAt = now)))
         assertEquals(listOf("2"), ScanEngine.dedupe(saved, s).items.map { it.vacancy.id })
+        // показанная один раз: другой город не возвращается, даже если показанную убрали из списка
+        val removed = keep.copy(items = keep.items.filterNot { it.vacancy.id == "1" }, hidden = setOf("1"))
+        val d = v("5", name = "Оператор call-центра (Самара)").copy(area = "Самара")
+        val next = ScanEngine.merge(removed, ScanEngine.Result(listOf(a, b, d), 1, "", false), s, "IT", now + 100, 1, false)
+        assertEquals(listOf("3", "4"), next.items.map { it.vacancy.id })
+        // компания при этом не в игноре: другие её вакансии показываются
+        val e = v("6", name = "Тестировщик")
+        assertTrue("6" in ScanEngine.merge(next, ScanEngine.Result(listOf(e), 1, "", false), s, "IT", now + 200, 1, false).items.map { it.vacancy.id })
     }
 
     @Test fun mergeKeepsNewAndUpdates() {

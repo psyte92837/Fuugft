@@ -287,7 +287,7 @@ private fun ScanRow(app: App, item: ScanItem, isNew: Boolean, checked: Boolean, 
                 DropdownMenuItem(text = { Text("В отклики") }, onClick = { menu = false; Scanner.sendToApply(app, listOf(v.id)); app.jobs.toast("Добавлено в список откликов") })
                 DropdownMenuItem(text = { Text("Игнорировать компанию «${v.company}»") }, onClick = { menu = false; confirmIgnore = true })
                 DropdownMenuItem(text = { Text("Убрать из списка") }, onClick = {
-                    menu = false; app.scan.update { d -> d.copy(items = d.items.filterNot { it.vacancy.id == v.id }) }
+                    menu = false; app.scan.update { d -> d.copy(items = d.items.filterNot { it.vacancy.id == v.id }, hidden = d.hidden + v.id) }
                 })
             }
         }
@@ -393,7 +393,7 @@ private fun ScanSettingsView(app: App) {
                 }, label = { Text(m.ru) })
             }
         }
-        Hint("Дубль — вакансия той же компании с тем же названием (город в скобках и регион не учитываются), обычно одна вакансия в разных городах. «Оставлять одну» — остальные убираются сразу; «игнорировать компанию» — компания уходит в игнор целиком (вернуть ниже). Применяется и к уже найденным.")
+        Hint("Дубль — вакансия той же компании с тем же названием (город в скобках и регион не учитываются), обычно одна вакансия в разных городах.\n• «Показывать один раз» (по умолчанию): вакансия показывается один раз, остальные города скрываются — и сейчас, и в следующих сканированиях; компания не в игноре, другие её вакансии показываются.\n• «Компанию в игнор»: компания с дублями уходит в игнор целиком (вернуть — ниже).\n• «Показывать все»: без обработки дублей.")
 
         Head("Объём")
         Num("Сканировать до N подходящих вакансий (0 — все)", s.maxFound) { v -> set { it.copy(maxFound = v) } }
@@ -432,7 +432,8 @@ private fun ScanSettingsView(app: App) {
         }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = { set { ScanSettings(scheduleOn = it.scheduleOn, intervalHours = it.intervalHours, dailyMinute = it.dailyMinute) } }) { Text("Фильтры по умолчанию") }
-        OutlinedButton(onClick = { app.scan.update { it.copy(items = emptyList()) } }) { Text("Очистить найденные") }
+        OutlinedButton(onClick = { app.scan.update { it.copy(items = emptyList(), dupKeys = emptyMap()) } }) { Text("Очистить найденные") }
+        if (data.hidden.isNotEmpty()) OutlinedButton(onClick = { app.scan.update { it.copy(hidden = emptySet()) } }) { Text("Вернуть убранные вручную (${data.hidden.size})") }
         Spacer(Modifier.height(24.dp))
     }
 

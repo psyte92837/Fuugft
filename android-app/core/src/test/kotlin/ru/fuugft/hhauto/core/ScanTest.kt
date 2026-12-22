@@ -30,7 +30,7 @@ class ScanTest {
         }
     }
 
-    private fun v(id: String, responses: Int? = 10, salary: Long? = null, company: String = "A", cid: String? = "1", age: Long = 86400, name: String = "Kotlin разработчик", test: Boolean = false) =
+    private fun v(id: String, responses: Int? = 10, salary: Long? = null, company: String = "A", cid: String? = "1", age: Long = 86400, name: String = "Kotlin разработчик $id", test: Boolean = false) =
         Vacancy(id = id, name = name, company = company, companyId = cid, salaryFrom = salary, totalResponses = responses, publishedAt = now - age, userTestPresent = test)
 
     @Test fun filterRules() {
@@ -125,6 +125,26 @@ class ScanTest {
         val noSerp = ScanEngine(fetch = { "<template id=\"HH-Lux-InitialState\">{&quot;redirectConfig&quot;:{}}</template>" }, pause = {}).scan(ScanSettings(), listOf("a"), now)
         assertTrue(noSerp.problem.contains("нет данных выдачи"))
         assertTrue(bad.problem.contains("DDoS-Guard") && bad.problem.contains("Checking your browser") && !bad.problem.contains("var x"), bad.problem)
+    }
+
+    @Test fun duplicates() {
+        assertEquals(Dups.title("Менеджер по продажам (Казань)", "Казань"), Dups.title("Менеджер  по продажам — г. Москва", "Москва"))
+        val a = v("1", name = "Оператор call-центра (Москва)").copy(area = "Москва")
+        val b = v("2", name = "Оператор call-центра (Казань)").copy(area = "Казань")
+        val c = v("3", name = "Java разработчик").copy(area = "Казань")
+        val other = v("4", name = "Оператор call-центра", cid = "9", company = "Z")
+        val s = ScanSettings()
+        val keep = ScanEngine.merge(ScanData(), ScanEngine.Result(listOf(a, b, c, other), 1, "", false), s, "IT", now, 1, false)
+        assertEquals(listOf("1", "3", "4"), keep.items.map { it.vacancy.id })
+        assertEquals(1, keep.runs.last().dropped["дубль (та же вакансия компании)"])
+        val ign = ScanEngine.merge(ScanData(), ScanEngine.Result(listOf(a, b, c, other), 1, "", false), s.copy(dupMode = DupMode.IGNORE_COMPANY), "IT", now, 1, false)
+        assertEquals(listOf("4"), ign.items.map { it.vacancy.id })
+        assertEquals(listOf("1"), ign.ignored.map { it.id })
+        val off = ScanEngine.merge(ScanData(), ScanEngine.Result(listOf(a, b, c, other), 1, "", false), s.copy(dupMode = DupMode.OFF), "IT", now, 1, false)
+        assertEquals(4, off.items.size)
+        // уже сохранённые дубли: остаётся отправленная в отклики
+        val saved = ScanData(items = listOf(ScanItem(a, "IT", now - 10, now - 10), ScanItem(b, "IT", now - 5, now - 5, sentAt = now)))
+        assertEquals(listOf("2"), ScanEngine.dedupe(saved, s).items.map { it.vacancy.id })
     }
 
     @Test fun mergeKeepsNewAndUpdates() {

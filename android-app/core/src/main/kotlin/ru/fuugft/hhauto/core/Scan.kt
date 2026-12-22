@@ -21,6 +21,26 @@ val WORK_FORMATS = linkedMapOf(
     "REMOTE" to "удалённо", "HYBRID" to "гибрид", "ON_SITE" to "в офисе", "FIELD_WORK" to "разъездной",
 )
 
+/** Что делать с дублями: одна и та же вакансия компании в разных городах. */
+@Serializable
+enum class DupMode(val ru: String) { KEEP_ONE("оставлять одну"), IGNORE_COMPANY("игнорировать компанию"), OFF("не трогать") }
+
+/** Дубли: та же компания + то же название (без города в скобках и без названия региона). */
+object Dups {
+    private val brackets = Regex("\\([^)]*\\)|\\[[^]]*]")
+    private val junk = Regex("[^\\p{L}\\p{N}+#]+")
+    fun title(name: String, area: String = ""): String {
+        var t = name.lowercase().replace('ё', 'е').replace(brackets, " ")
+        if (area.isNotBlank()) t = t.replace(area.lowercase().replace('ё', 'е'), " ")
+        return t.replace(junk, " ").trim().split(' ').filter { it.isNotEmpty() && it != "г" && it != "город" }.joinToString(" ")
+    }
+    fun key(v: Vacancy): String? {
+        val c = v.companyId ?: v.company.lowercase().trim().ifBlank { null } ?: return null
+        val t = title(v.name, v.area).ifBlank { return null }
+        return "$c|$t"
+    }
+}
+
 /** Настройки сканера. По умолчанию: айти, удалённо, Россия, 10 дней, менее 400 откликов, с зарплатой и без. */
 @Serializable
 data class ScanSettings(
@@ -42,6 +62,7 @@ data class ScanSettings(
     val titleExclude: String = "",
     val skipTests: Boolean = false,
     val skipLetterRequired: Boolean = false,
+    val dupMode: DupMode = DupMode.KEEP_ONE,
     /** Сканировать, пока не наберётся столько подходящих (прошедших фильтры) вакансий; 0 — все. */
     val maxFound: Int = 400,
     /** Порция для «Следующие N в отклики». */
@@ -270,22 +291,52 @@ class ScanEngine(
             val seen = vs.associateBy { it.id }
             val known = d.items.mapTo(HashSet()) { it.vacancy.id }
             val updated = d.items.map { i -> seen[i.vacancy.id]?.let { i.copy(vacancy = it, lastSeen = at) } ?: i }
-            val budget = if (s.maxFound > 0) s.maxFound - d.items.count { it.firstSeen == at } else Int.MAX_VALUE
-            val fresh = vs.distinctBy { it.id }.filter { it.id !in known && ScanFilter.reject(it, s, d.ignored, at) == null }
-                .take(budget.coerceAtLeast(0)).map { ScanItem(it, spec, at, at) }
-            return d.copy(items = fresh + updated)
+            var budget = if (s.maxFound > 0) s.maxFound - d.items.count { it.firstSeen == at } else Int.MAX_VALUE
+            val keys = if (s.dupMode == DupMode.OFF) HashSet() else d.items.mapNotNullTo(HashSet()) { Dups.key(it.vacancy) }
+            val toIgnore = LinkedHashMap<String, IgnoredCompany>()
+            val fresh = mutableListOf<ScanItem>()
+            for (v in vs.distinctBy { it.id }) {
+                if (v.id in known || ScanFilter.reject(v, s, d.ignored, at) != null) continue
+                val k = Dups.key(v)
+                if (s.dupMode != DupMode.OFF && k != null && !keys.add(k)) {
+                    if (s.dupMode == DupMode.IGNORE_COMPANY) toIgnore[v.companyId ?: v.company] = IgnoredCompany(v.companyId, v.company)
+                    continue
+                }
+                if (budget <= 0) continue
+                budget--
+                fresh += ScanItem(v, spec, at, at)
+            }
+            return dedupe(d.copy(items = fresh + updated), s, toIgnore.values.toList())
+        }
+
+        /** Убрать дубли из сохранённых (оставить отправленную в отклики или найденную раньше) или отправить компании в игнор. */
+        fun dedupe(d: ScanData, s: ScanSettings, alsoIgnore: List<IgnoredCompany> = emptyList()): ScanData {
+            if (s.dupMode == DupMode.OFF) return d
+            val groups = d.items.groupBy { Dups.key(it.vacancy) ?: "id:" + it.vacancy.id }.values.filter { it.size > 1 }
+            if (s.dupMode == DupMode.KEEP_ONE) {
+                if (groups.isEmpty()) return d
+                val drop = groups.flatMap { g -> val keep = g.minWith(compareBy<ScanItem>({ if (it.sentAt > 0) 0 else 1 }, { it.firstSeen })); g - keep }
+                    .mapTo(HashSet()) { it.vacancy.id }
+                return d.copy(items = d.items.filterNot { it.vacancy.id in drop })
+            }
+            val add = (alsoIgnore + groups.map { IgnoredCompany(it[0].vacancy.companyId, it[0].vacancy.company) })
+                .distinctBy { it.id ?: it.name }.filter { c -> d.ignored.none { (it.id ?: it.name) == (c.id ?: c.name) } }
+            if (add.isEmpty()) return d
+            return d.copy(ignored = d.ignored + add, items = d.items.filterNot { ScanFilter.isIgnored(it.vacancy, add) })
         }
 
         /** Итог сканирования: дописать вакансии, убрать устаревшие и игнорируемые, записать в журнал. */
         fun merge(d: ScanData, r: Result, s: ScanSettings, spec: String, at: Long, tookSec: Long, scheduled: Boolean): ScanData {
             val dropped = sortedMapOf<String, Int>()
-            val good = r.vacancies.filter { v ->
-                val why = ScanFilter.reject(v, s, d.ignored, at)
+            val keys = HashSet<String>()
+            val good = r.vacancies.distinctBy { it.id }.filter { v ->
+                val dup = s.dupMode != DupMode.OFF && Dups.key(v)?.let { !keys.add(it) } == true
+                val why = ScanFilter.reject(v, s, d.ignored, at) ?: if (dup) "дубль (та же вакансия компании)" else null
                 if (why != null) dropped.merge(why, 1, Int::plus)
                 why == null
             }
             val m = mergeItems(d, r.vacancies, s, spec, at)
-            val items = m.items.filter { it.lastSeen >= at - s.keepDays * 86400L && !ScanFilter.isIgnored(it.vacancy, d.ignored) }
+            val items = m.items.filter { it.lastSeen >= at - s.keepDays * 86400L && !ScanFilter.isIgnored(it.vacancy, m.ignored) }
             val run = ScanRun(at, tookSec, scheduled, spec, r.requests, r.vacancies.size, good.size, items.count { it.firstSeen == at }, dropped, r.problem)
             return m.copy(items = items, runs = (d.runs + run).takeLast(300))
         }

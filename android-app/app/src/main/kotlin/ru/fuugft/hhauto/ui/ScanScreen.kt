@@ -329,6 +329,17 @@ private fun ScanSettingsView(app: App) {
         Toggle("Пропускать вакансии с тестом", s.skipTests) { c -> set { it.copy(skipTests = c) } }
         Toggle("Пропускать с обязательным письмом", s.skipLetterRequired) { c -> set { it.copy(skipLetterRequired = c) } }
 
+        Head("Дубли")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ru.fuugft.hhauto.core.DupMode.entries.forEach { m ->
+                FilterChip(selected = s.dupMode == m, onClick = {
+                    set { it.copy(dupMode = m) }
+                    app.scan.update { d -> ru.fuugft.hhauto.core.ScanEngine.dedupe(d, d.settings) }
+                }, label = { Text(m.ru) })
+            }
+        }
+        Hint("Дубль — вакансия той же компании с тем же названием (город в скобках и регион не учитываются), обычно одна вакансия в разных городах. «Оставлять одну» — остальные убираются сразу; «игнорировать компанию» — компания уходит в игнор целиком (вернуть ниже). Применяется и к уже найденным.")
+
         Head("Объём")
         Num("Сканировать до N подходящих вакансий (0 — все)", s.maxFound) { v -> set { it.copy(maxFound = v) } }
         Num("Порция «Следующие N в отклики»", s.sendBatch) { v -> set { it.copy(sendBatch = v.coerceIn(1, 500)) } }

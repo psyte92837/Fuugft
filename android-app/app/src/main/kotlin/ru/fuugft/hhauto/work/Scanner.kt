@@ -51,6 +51,9 @@ object Scanner {
     private val mutex = Mutex()
     /** Обычный HTTP не дал выдачу (например, hh.ru принял его за VPN) — до перезапуска приложения читаем встроенным браузером. */
     @Volatile private var preferBrowser = false
+    /** hh.ru показал предупреждение о VPN: ждём, пока пользователь сам нажмёт «Я не использую VPN» и перезапустит сканер. */
+    val vpnPending = MutableStateFlow(false)
+    @Volatile private var vpnUrl: String? = null
     private val _progress = MutableStateFlow<String?>(null)
     /** Текст прогресса, пока идёт сканирование. */
     val progress: StateFlow<String?> = _progress
@@ -161,8 +164,10 @@ object Scanner {
                     if (st != null && ru.fuugft.hhauto.core.HhParser.parseSearch(st) != null) return@ScanEngine st
                     val title = app.scanLoader.eval("document.title") ?: ""
                     val text = app.scanLoader.eval("(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').slice(0,300)") ?: ""
-                    if (ru.fuugft.hhauto.core.HhHttp.isVpnPage(text))
-                        throw ru.fuugft.hhauto.core.ScanBlockedException("hh.ru пишет «VPN мешает работе сайта» и во встроенном браузере. Отключите VPN (или исключите приложение из VPN) и запустите снова")
+                    if (ru.fuugft.hhauto.core.HhHttp.isVpnPage(text)) {
+                        vpnUrl = url
+                        throw ru.fuugft.hhauto.core.ScanBlockedException(VPN_MARK)
+                    }
                     "<title>$title</title>$text"
                 },
                 pause = { delay(2000L + (0..2000).random()) },
@@ -181,6 +186,11 @@ object Scanner {
             store.flush()
             val run = store.data.value.runs.last()
             FileLog.w("SCAN", "итог: запросов ${run.requests}, получено ${run.scanned}, подходят ${run.matched}, новых ${run.added}, отсеяно ${run.dropped}; ${run.problem.ifBlank { "без ошибок" }}")
+            if (result.blocked && result.problem.contains(VPN_MARK)) {
+                vpnPending.value = true
+                FileLog.w("SCAN", "предупреждение о VPN — ждём действия пользователя; расписание не трогаю")
+                return "$VPN_MARK. Нажмите на уведомление: откроется эта страница во вкладке «Поиск». Если VPN не используете — нажмите на ней «Я не использую VPN» и затем «Перезапустить сканер»."
+            }
             if (result.blocked) {
                 store.settings { it.copy(scheduleOn = false) }
                 reschedule(app, store.data.value.settings)
@@ -235,7 +245,27 @@ object Scanner {
         .setSmallIcon(R.drawable.ic_stat).setContentTitle("Сканер вакансий").setContentText(text)
         .setOngoing(true).setOnlyAlertOnce(true).setSilent(true).setContentIntent(openApp(ctx)).build()
 
+    fun vpnUrlForUi(): String? = vpnUrl
+
+    const val VPN_MARK = "hh.ru пишет «VPN мешает работе сайта»"
+
+    private fun openUrl(ctx: Context, url: String) = PendingIntent.getActivity(
+        ctx, 3, Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, "SEARCH").putExtra(MainActivity.EXTRA_URL, url)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
     fun notifyDone(ctx: Context, text: String) {
+        val vpn = text.startsWith(VPN_MARK)
+        val url = vpnUrl
+        if (vpn && url != null) {
+            runCatching {
+                NotificationManagerCompat.from(ctx).notify(NOTIFY_DONE, NotificationCompat.Builder(ctx, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_stat).setContentTitle("Сканер: предупреждение hh.ru о VPN").setContentText(text)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(openUrl(ctx, url)).build())
+            }
+            return
+        }
         runCatching {
             NotificationManagerCompat.from(ctx).notify(NOTIFY_DONE, NotificationCompat.Builder(ctx, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat).setContentTitle("Сканер вакансий").setContentText(text)
@@ -267,9 +297,10 @@ class ScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         }
         val s = app.scan.data.value
         val added = s.runs.lastOrNull()?.takeIf { it.at * 1000 >= started - 1000 }?.added ?: 0
-        if (!scheduled || added > 0 && s.settings.notifyNew || result.contains("ограничил") || result.startsWith("Ошибка")) {
+        if (!scheduled || added > 0 && s.settings.notifyNew || result.contains("ограничил") || result.startsWith("Ошибка") || result.startsWith(Scanner.VPN_MARK)) {
             Scanner.notifyDone(app, result)
         }
+        if (!scheduled && result.startsWith(Scanner.VPN_MARK)) Scanner.vpnUrlForUi()?.let { app.openUrl.value = it; app.openTab.value = "SEARCH" }
         app.jobs.toast(if (scheduled) null else result)
         return Result.success()
     }

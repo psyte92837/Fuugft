@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
         }
         if (intent?.getBooleanExtra(ru.fuugft.hhauto.work.CaptchaNotifier.EXTRA_CAPTCHA, false) == true) app.openCaptcha.value = true
         intent?.getStringExtra(EXTRA_TAB)?.let { app.openTab.value = it }
+        intent?.getStringExtra(EXTRA_URL)?.let { app.openUrl.value = it }
         setContent { MaterialTheme(colorScheme = HhColors) { Root(app) } }
     }
 
@@ -65,9 +66,10 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(ru.fuugft.hhauto.work.CaptchaNotifier.EXTRA_CAPTCHA, false)) (application as App).openCaptcha.value = true
         intent.getStringExtra(EXTRA_TAB)?.let { (application as App).openTab.value = it }
+        intent.getStringExtra(EXTRA_URL)?.let { (application as App).openUrl.value = it }
     }
 
-    companion object { const val EXTRA_TAB = "open_tab" }
+    companion object { const val EXTRA_TAB = "open_tab"; const val EXTRA_URL = "open_url" }
 
     override fun onDestroy() {
         val app = application as App

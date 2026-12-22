@@ -25,6 +25,8 @@ class App : Application() {
     val openCaptcha = kotlinx.coroutines.flow.MutableStateFlow(false)
     /** Открыть вкладку по имени Tab (из уведомления). */
     val openTab = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** Открыть адрес во встроенном браузере вкладки «Поиск» (из уведомления). */
+    val openUrl = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     /** Последний снимок страниц hh.ru (ZIP в cacheDir). */
     val snapshotFile = kotlinx.coroutines.flow.MutableStateFlow<java.io.File?>(null)
 

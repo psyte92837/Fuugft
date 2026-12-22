@@ -59,7 +59,25 @@ fun SearchScreen(app: App) {
         CaptchaDialog(app, c, onDismiss = { app.openCaptcha.value = false }, openVacancy = { showList = false; app.browser.load(c.url) })
     }
 
+    val openUrl by app.openUrl.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(openUrl) { openUrl?.let { showList = false; app.browser.load(it); app.openUrl.value = null } }
+    val vpn by ru.fuugft.hhauto.work.Scanner.vpnPending.collectAsStateWithLifecycle()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+
     Column(Modifier.fillMaxSize()) {
+        if (vpn) {
+            androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(10.dp)) {
+                    Text("Сканер остановлен: hh.ru пишет «VPN мешает работе сайта»", style = MaterialTheme.typography.titleSmall)
+                    Text("Если VPN не используете — нажмите на странице ниже «Я не использую VPN», затем «Перезапустить сканер». Если VPN включён — отключите его или исключите из него приложение.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { ru.fuugft.hhauto.work.Scanner.vpnPending.value = false; ru.fuugft.hhauto.work.Scanner.scanNow(ctx); app.openTab.value = "SCAN" }) { Text("Перезапустить сканер") }
+                        TextButton(onClick = { ru.fuugft.hhauto.work.Scanner.vpnPending.value = false }) { Text("Скрыть") }
+                    }
+                }
+            }
+        }
         d.captcha?.let { c ->
             androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(10.dp)) {

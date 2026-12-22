@@ -120,6 +120,10 @@ class ScanTest {
         assertTrue(r.vacancies.isNotEmpty() && r.problem.isEmpty(), r.problem)
         val bad = ScanEngine(fetch = { "<html><head><title>DDoS-Guard</title><script>var x=1</script></head><body><p>Checking your browser</p></body></html>" }, pause = {})
             .scan(ScanSettings(), listOf("a"), now)
+        assertTrue(HhHttp.isVpnPage("HeadHunter Ищу работу VPN мешает работе сайта Отключите его") && !HhHttp.isVpnPage(html))
+        // страница с блоком данных, но без выдачи (как предупреждение о VPN) — ошибка, а не пустой успех
+        val noSerp = ScanEngine(fetch = { "<template id=\"HH-Lux-InitialState\">{&quot;redirectConfig&quot;:{}}</template>" }, pause = {}).scan(ScanSettings(), listOf("a"), now)
+        assertTrue(noSerp.problem.contains("нет данных выдачи"))
         assertTrue(bad.problem.contains("DDoS-Guard") && bad.problem.contains("Checking your browser") && !bad.problem.contains("var x"), bad.problem)
     }
 

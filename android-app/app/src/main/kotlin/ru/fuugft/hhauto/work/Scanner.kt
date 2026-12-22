@@ -49,6 +49,8 @@ object Scanner {
     private const val NOTIFY_DONE = 2002
 
     private val mutex = Mutex()
+    /** Обычный HTTP не дал выдачу (например, hh.ru принял его за VPN) — до перезапуска приложения читаем встроенным браузером. */
+    @Volatile private var preferBrowser = false
     private val _progress = MutableStateFlow<String?>(null)
     /** Текст прогресса, пока идёт сканирование. */
     val progress: StateFlow<String?> = _progress
@@ -70,7 +72,14 @@ object Scanner {
         )
     }
 
+    @Volatile private var running: kotlinx.coroutines.Job? = null
+    @Volatile private var http: HhHttp? = null
+
+    /** Остановить любое идущее сканирование (ручное или по расписанию); расписание при этом остаётся. */
     fun stop(ctx: Context) {
+        FileLog.w("SCAN", "стоп по кнопке")
+        http?.abort()
+        running?.cancel()
         WorkManager.getInstance(ctx).cancelUniqueWork(WORK_NOW)
         _progress.value = null
     }
@@ -113,6 +122,7 @@ object Scanner {
      */
     suspend fun run(app: App, scheduled: Boolean, report: suspend (String) -> Unit, outOfTime: () -> Boolean): String {
         if (!mutex.tryLock()) return "Сканирование уже идёт"
+        running = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
         try {
             val store = app.scan
             val d0 = store.data.value
@@ -123,32 +133,43 @@ object Scanner {
             val label = spec?.name ?: s.specId
             val started = System.currentTimeMillis() / 1000
             FileLog.w("SCAN", "старт (${if (scheduled) "по расписанию" else "вручную"}): $label, профессий ${roles.size}; ${ScanFilter.describe(s)}; до ${s.maxFound}")
-            val http = HhHttp("HHOtkliki/${BuildConfig.VERSION_NAME} (Android; vacancy scanner)")
+            val http = HhHttp("HHOtkliki/${BuildConfig.VERSION_NAME} (Android; vacancy scanner)").also { this.http = it }
             // Сначала обычный HTTP. Если hh.ru вернул страницу без выдачи (например, проверку браузера),
             // дальше читаем выдачу встроенным браузером приложения — так же, как её открывает пользователь.
-            var viaBrowser = false
+            var viaBrowser = preferBrowser
+            if (viaBrowser) FileLog.w("SCAN", "обычный HTTP в этом запуске приложения не дал выдачу — сразу встроенный браузер")
             val engine = ScanEngine(
                 fetch = { url ->
                     if (!viaBrowser) {
                         FileLog.w("SCAN", "GET $url")
-                        val html = withContext(Dispatchers.IO) { http.get(url) }
-                        if (html == null || ru.fuugft.hhauto.core.HhParser.stateFromHtml(html) != null) return@ScanEngine html
-                        FileLog.w("SCAN", "HTTP: нет данных выдачи — ${ScanEngine.describePage(html)}. Перехожу на встроенный браузер.")
+                        val html = runCatching { withContext(Dispatchers.IO) { http.get(url) } }.getOrElse { e ->
+                            if (e is ru.fuugft.hhauto.core.ScanBlockedException || e is kotlinx.coroutines.CancellationException) throw e
+                            FileLog.w("SCAN", "HTTP: ${e.message}. Перехожу на встроенный браузер."); ""
+                        }
+                        if (html == null) return@ScanEngine null
+                        val ok = ru.fuugft.hhauto.core.HhParser.stateFromHtml(html)?.let { ru.fuugft.hhauto.core.HhParser.parseSearch(it) } != null
+                        if (ok) return@ScanEngine html
+                        if (html.isNotEmpty()) FileLog.w("SCAN", "HTTP: нет данных выдачи" + (if (ru.fuugft.hhauto.core.HhHttp.isVpnPage(html)) " (hh.ru показал «VPN мешает работе сайта»)" else "") +
+                            " — ${ScanEngine.describePage(html)}. Перехожу на встроенный браузер.")
                         viaBrowser = true
+                        preferBrowser = true
                     }
                     val r = app.scanLoader.load(url, ru.fuugft.hhauto.core.HhParser.EXTRACT_STATE_JS, timeoutMs = 45_000, waitMs = 8_000)
                     FileLog.w("SCAN", "браузер: ${r.finalUrl}, ${r.value?.length ?: 0} симв.")
                     if (r.finalUrl.contains("captcha")) throw ru.fuugft.hhauto.core.ScanBlockedException("hh.ru просит пройти проверку (капча)")
-                    r.value?.takeIf { it.isNotBlank() } ?: run {
-                        val title = app.scanLoader.eval("document.title") ?: ""
-                        val text = app.scanLoader.eval("(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').slice(0,200)") ?: ""
-                        "<title>$title</title>$text"
-                    }
+                    val st = r.value?.takeIf { it.isNotBlank() }
+                    if (st != null && ru.fuugft.hhauto.core.HhParser.parseSearch(st) != null) return@ScanEngine st
+                    val title = app.scanLoader.eval("document.title") ?: ""
+                    val text = app.scanLoader.eval("(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').slice(0,300)") ?: ""
+                    if (ru.fuugft.hhauto.core.HhHttp.isVpnPage(text))
+                        throw ru.fuugft.hhauto.core.ScanBlockedException("hh.ru пишет «VPN мешает работе сайта» и во встроенном браузере. Отключите VPN (или исключите приложение из VPN) и запустите снова")
+                    "<title>$title</title>$text"
                 },
                 pause = { delay(2000L + (0..2000).random()) },
                 log = { FileLog.w("SCAN", it) },
             )
             var msg = "Сканирование: $label"
+            _progress.value = msg
             report(msg)
             val result = engine.scan(s, roles, started,
                 matches = { ScanFilter.reject(it, s, d0.ignored, started) == null },
@@ -170,6 +191,8 @@ object Scanner {
                 if (run.problem.isNotBlank()) append(". ").append(run.problem)
             }
         } finally {
+            running = null
+            http = null
             _progress.value = null
             mutex.unlock()
         }

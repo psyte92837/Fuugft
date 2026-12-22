@@ -280,9 +280,19 @@ class ScanEngine(
 }
 
 /** Обычный HTTP-запрос от имени приложения: без входа, без cookies, без подмены User-Agent под браузер. */
-class HhHttp(private val userAgent: String) {
+class HhHttp(private val userAgent: String, private val totalTimeoutMs: Long = 60_000) {
+    @Volatile private var current: HttpURLConnection? = null
+    @Volatile private var aborted = false
+
+    /** Оборвать текущий запрос (кнопка «Стоп»): блокирующее чтение из сети не реагирует на отмену корутины. */
+    fun abort() { aborted = true; current?.disconnect() }
+
     fun get(url: String): String? {
+        if (aborted) throw IOException("остановлено")
         val c = URL(url).openConnection() as HttpURLConnection
+        current = c
+        // Общий предел на запрос: таймаут чтения срабатывает только на паузу между байтами (лог 22.12 08:06 — запрос висел 6 мин).
+        val watchdog = java.util.Timer(true).apply { schedule(object : java.util.TimerTask() { override fun run() { c.disconnect() } }, totalTimeoutMs) }
         try {
             c.connectTimeout = 20_000
             c.readTimeout = 40_000
@@ -297,8 +307,18 @@ class HhHttp(private val userAgent: String) {
                 code != 200 -> throw IOException("hh.ru ответил HTTP $code")
                 else -> c.inputStream.bufferedReader().use { it.readText() }
             }
+        } catch (e: IOException) {
+            if (e is ScanBlockedException) throw e
+            throw IOException("запрос к hh.ru не выполнен: ${e.message ?: e.javaClass.simpleName}", e)
         } finally {
+            watchdog.cancel()
+            current = null
             c.disconnect()
         }
+    }
+
+    companion object {
+        /** hh.ru показывает вместо страницы предупреждение о VPN. */
+        fun isVpnPage(html: String) = html.contains("VPN мешает работе сайта") || html.contains("Я не использую VPN")
     }
 }

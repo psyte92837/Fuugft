@@ -124,8 +124,27 @@ object Scanner {
             val started = System.currentTimeMillis() / 1000
             FileLog.w("SCAN", "старт (${if (scheduled) "по расписанию" else "вручную"}): $label, профессий ${roles.size}; ${ScanFilter.describe(s)}; до ${s.maxFound}")
             val http = HhHttp("HHOtkliki/${BuildConfig.VERSION_NAME} (Android; vacancy scanner)")
+            // Сначала обычный HTTP. Если hh.ru вернул страницу без выдачи (например, проверку браузера),
+            // дальше читаем выдачу встроенным браузером приложения — так же, как её открывает пользователь.
+            var viaBrowser = false
             val engine = ScanEngine(
-                fetch = { url -> FileLog.w("SCAN", "GET $url"); withContext(Dispatchers.IO) { http.get(url) } },
+                fetch = { url ->
+                    if (!viaBrowser) {
+                        FileLog.w("SCAN", "GET $url")
+                        val html = withContext(Dispatchers.IO) { http.get(url) }
+                        if (html == null || ru.fuugft.hhauto.core.HhParser.stateFromHtml(html) != null) return@ScanEngine html
+                        FileLog.w("SCAN", "HTTP: нет данных выдачи — ${ScanEngine.describePage(html)}. Перехожу на встроенный браузер.")
+                        viaBrowser = true
+                    }
+                    val r = app.scanLoader.load(url, ru.fuugft.hhauto.core.HhParser.EXTRACT_STATE_JS, timeoutMs = 45_000, waitMs = 8_000)
+                    FileLog.w("SCAN", "браузер: ${r.finalUrl}, ${r.value?.length ?: 0} симв.")
+                    if (r.finalUrl.contains("captcha")) throw ru.fuugft.hhauto.core.ScanBlockedException("hh.ru просит пройти проверку (капча)")
+                    r.value?.takeIf { it.isNotBlank() } ?: run {
+                        val title = app.scanLoader.eval("document.title") ?: ""
+                        val text = app.scanLoader.eval("(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').slice(0,200)") ?: ""
+                        "<title>$title</title>$text"
+                    }
+                },
                 pause = { delay(2000L + (0..2000).random()) },
                 log = { FileLog.w("SCAN", it) },
             )

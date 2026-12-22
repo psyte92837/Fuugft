@@ -154,6 +154,13 @@ class WebLoader(private val context: Context, private val debug: Boolean, privat
         LoadResult(w.url ?: finalUrl, value)
     }
 
+    /** Выполнить JS на текущей странице скрытого браузера; результат — строка (JSON-строки раскодируются). */
+    suspend fun eval(js: String, timeoutMs: Long = 10_000): String? = withContext(Dispatchers.Main) {
+        val d = CompletableDeferred<String?>()
+        ensure().evaluateJavascript(js) { d.complete(it) }
+        decodeJsResult(withTimeoutOrNull(timeoutMs) { d.await() })
+    }
+
     private fun samePage(a: String, b: String): Boolean {
         val x = android.net.Uri.parse(a); val y = android.net.Uri.parse(b)
         val hx = (x.host ?: "").removePrefix("m."); val hy = (y.host ?: "").removePrefix("m.")

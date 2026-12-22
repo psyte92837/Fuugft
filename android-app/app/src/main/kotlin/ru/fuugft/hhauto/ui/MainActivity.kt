@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val app = application as App
         app.loader.attach(this)
+        app.scanLoader.attach(this)
         app.browser.attach(this)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -71,6 +72,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         val app = application as App
         app.loader.detach()
+        app.scanLoader.detach()
         app.browser.detach()
         super.onDestroy()
     }

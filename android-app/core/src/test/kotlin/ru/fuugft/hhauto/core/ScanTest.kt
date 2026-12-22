@@ -114,6 +114,15 @@ class ScanTest {
         assertEquals(5, r2.requests)
     }
 
+    @Test fun acceptsRawStateAndDescribesBadPage() = runBlocking {
+        val state = HhParser.stateFromHtml(html)!!
+        val r = ScanEngine(fetch = { state }, pause = {}).scan(ScanSettings(maxFound = 1), listOf("a"), now)
+        assertTrue(r.vacancies.isNotEmpty() && r.problem.isEmpty(), r.problem)
+        val bad = ScanEngine(fetch = { "<html><head><title>DDoS-Guard</title><script>var x=1</script></head><body><p>Checking your browser</p></body></html>" }, pause = {})
+            .scan(ScanSettings(), listOf("a"), now)
+        assertTrue(bad.problem.contains("DDoS-Guard") && bad.problem.contains("Checking your browser") && !bad.problem.contains("var x"), bad.problem)
+    }
+
     @Test fun mergeKeepsNewAndUpdates() {
         val s = ScanSettings()
         val d0 = ScanData(items = listOf(ScanItem(v("old", responses = 5), "IT", now - 1000, now - 1000)))
@@ -170,5 +179,17 @@ class ScanReportTest {
             }
         }
         assertTrue("xl/worksheets/sheet1.xml" in names && "[Content_Types].xml" in names)
+    }
+}
+
+class RedactTest {
+    @Test fun redacts() {
+        val s = """{"xsrfToken":"abcDEF1234567890","_xsrf": "zzzzzzzzzz"} <input name="_xsrf" value="tok123456789"> &quot;_xsrf&quot;:&quot;qwertyuiop12&quot;
+            mail: Ivan.Petrov@gmail.com, support@hh.ru, тел. +7 (912) 345-67-89, 89123456789, id 123456789012"""
+        val r = Redact.text(s)
+        listOf("abcDEF1234567890", "zzzzzzzzzz", "tok123456789", "qwertyuiop12", "Ivan.Petrov", "345-67-89", "89123456789").forEach {
+            assertTrue(it !in r, "$it остался: $r")
+        }
+        assertTrue("support@hh.ru" in r && "123456789012" in r)
     }
 }

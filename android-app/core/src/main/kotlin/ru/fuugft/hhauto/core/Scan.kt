@@ -147,7 +147,7 @@ object ScanFilter {
  * поэтому большой запрос делится пополам по профессиям, а одна большая профессия — по опыту.
  */
 class ScanEngine(
-    /** Загрузить страницу: HTML или null, если такой страницы нет (404). */
+    /** Загрузить страницу: HTML (или сразу JSON состояния, начинается с «{»), null — такой страницы нет (404). */
     private val fetch: suspend (url: String) -> String?,
     private val pause: suspend () -> Unit,
     private val log: (String) -> Unit = {},
@@ -179,8 +179,9 @@ class ScanEngine(
             if (requests > 0) pause()
             requests++
             val html = fetch(url(s, p.roles, p.experience, n)) ?: return null
-            val r = HhParser.stateFromHtml(html)?.let { HhParser.parseSearch(it, now) }
-                ?: throw IOException("на странице hh.ru нет данных выдачи")
+            val raw = if (html.trimStart().startsWith("{")) html else HhParser.stateFromHtml(html)
+            val r = raw?.let { HhParser.parseSearch(it, now) }
+                ?: throw IOException("на странице hh.ru нет данных выдачи: ${describePage(html)}")
             r.vacancies.forEach { found[it.id] = it }
             progress(requests, matched())
             return r
@@ -232,6 +233,14 @@ class ScanEngine(
 
     companion object {
         const val LIMIT = 2000
+
+        /** Коротко о странице без выдачи — для лога: размер, заголовок, начало текста. */
+        fun describePage(html: String): String {
+            val title = Regex("(?is)<title[^>]*>(.*?)</title>").find(html)?.groupValues?.get(1)?.trim()?.take(120)
+            val text = html.replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), " ").replace(Regex("<[^>]+>"), " ")
+                .replace(Regex("\\s+"), " ").trim().take(200)
+            return "${html.length} симв., заголовок «${title ?: "—"}», текст: $text"
+        }
         const val PER_PAGE = 100
 
         fun url(s: ScanSettings, roles: List<String>, experience: List<String>, page: Int): String {

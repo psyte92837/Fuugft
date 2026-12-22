@@ -153,6 +153,8 @@ fun SettingsScreen(app: App, openSearch: () -> Unit) {
 
         val ctx = androidx.compose.ui.platform.LocalContext.current
         TextButton(onClick = { shareLogs(ctx) }) { Text("Выгрузить логи") }
+
+        SnapshotSection(app)
         TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Скрыть дополнительно" else "Дополнительно: селекторы hh.ru") }
         if (advanced) {
             Text("Если hh.ru поменял разметку, вставьте исправленный JSON (формат как assets/hh_selectors.json). Пусто — встроенные.", style = MaterialTheme.typography.bodySmall)

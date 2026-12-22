@@ -14,6 +14,8 @@ class App : Application() {
     lateinit var profiles: ru.fuugft.hhauto.data.ProfilesStore
         private set
     val loader: WebLoader by lazy { WebLoader(this, BuildConfig.DEBUG) { profiles.activeId } }
+    /** Отдельный скрытый браузер сканера: не мешает откликам, которые идут в loader. Тот же вход (профиль WebView). */
+    val scanLoader: WebLoader by lazy { WebLoader(this, BuildConfig.DEBUG) { profiles.activeId } }
     val actions: Actions by lazy { Actions(this) }
     val browser: Browser by lazy { Browser(this, BuildConfig.DEBUG) { profiles.activeId } }
     val jobs: Jobs by lazy { Jobs(this) }
@@ -23,6 +25,8 @@ class App : Application() {
     val openCaptcha = kotlinx.coroutines.flow.MutableStateFlow(false)
     /** Открыть вкладку по имени Tab (из уведомления). */
     val openTab = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** Последний снимок страниц hh.ru (ZIP в cacheDir). */
+    val snapshotFile = kotlinx.coroutines.flow.MutableStateFlow<java.io.File?>(null)
 
     /** Переключить аккаунт: данные, вход (профиль WebView) и оба браузера. Только когда ничего не выполняется. */
     fun switchProfile(id: String): Boolean {
@@ -35,6 +39,7 @@ class App : Application() {
         profiles.activate(id)
         actions.resetForProfile()
         loader.reset()
+        scanLoader.reset()
         browser.reset()
         return true
     }

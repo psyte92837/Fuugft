@@ -125,6 +125,13 @@ private fun Found(app: App, openSearch: () -> Unit) {
     var exportMenu by remember { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf<String?>(null) }
+    var report by remember { mutableStateOf<Pair<java.io.File, ReportFormat>?>(null) }
+    var preview by remember { mutableStateOf<java.io.File?>(null) }
+    val save = androidx.activity.compose.rememberLauncherForActivityResult(CreateDocumentFor()) { uri ->
+        val r = report
+        if (uri != null && r != null) runCatching { ScanExport.saveTo(ctx, r.first, uri) }
+            .onSuccess { app.jobs.toast("Отчёт сохранён") }.onFailure { info = "Не удалось сохранить: ${it.message}" }
+    }
     val last = data.lastScanAt
     val list = data.items.filter {
         when (show) { Show.ALL -> true; Show.NEW -> last > 0 && it.firstSeen >= last; Show.NOT_SENT -> it.sentAt == 0L }
@@ -172,8 +179,9 @@ private fun Found(app: App, openSearch: () -> Unit) {
                             exportMenu = false
                             val s = data.settings
                             val title = "Вакансии hh.ru: " + (app.scan.spec(s.specId)?.name ?: "")
-                            runCatching { ScanExport.export(ctx, f, title, ScanFilter.describe(s), chosen.ifEmpty { list }) }
-                                .onFailure { info = "Не удалось сформировать отчёт: ${it.message}" }
+                            runCatching { ScanExport.build(ctx, f, title, ScanFilter.describe(s), chosen.ifEmpty { list }) }
+                                .onSuccess { report = it to f }
+                                .onFailure { info = "Не удалось сформировать отчёт: ${it.message}"; ru.fuugft.hhauto.data.FileLog.w("SCAN", "отчёт ${f.name}: ошибка $it") }
                         })
                     }
                 }
@@ -195,10 +203,57 @@ private fun Found(app: App, openSearch: () -> Unit) {
             }
         }
     }
+    report?.let { (file, fmt) ->
+        AlertDialog(
+            onDismissRequest = { report = null },
+            title = { Text("Отчёт готов") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${file.name} · ${(file.length() + 1023) / 1024} КБ", style = MaterialTheme.typography.bodySmall)
+                    if (fmt == ReportFormat.HTML) Button(onClick = { preview = file }, Modifier.fillMaxWidth()) { Text("Посмотреть") }
+                    OutlinedButton(onClick = {
+                        if (!ScanExport.open(ctx, file, fmt)) info = "На телефоне нет приложения для ${fmt.ext.uppercase()}. Сохраните файл на устройство или поделитесь им."
+                    }, Modifier.fillMaxWidth()) { Text("Открыть в…") }
+                    OutlinedButton(onClick = { save.launch(file.name to fmt.mime) }, Modifier.fillMaxWidth()) { Text("Сохранить на устройство") }
+                    OutlinedButton(onClick = { ScanExport.share(ctx, file, fmt) }, Modifier.fillMaxWidth()) { Text("Поделиться") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { report = null }) { Text("Закрыть") } },
+        )
+    }
+    preview?.let { f -> HtmlPreview(f) { preview = null } }
     info?.let { t ->
         AlertDialog(onDismissRequest = { info = null }, text = { Text(t) },
             confirmButton = { TextButton(onClick = { info = null; if (t.startsWith("В список")) openSearch() }) { Text(if (t.startsWith("В список")) "К откликам" else "OK") } },
             dismissButton = { if (t.startsWith("В список")) TextButton(onClick = { info = null }) { Text("Остаться") } })
+    }
+}
+
+/** Просмотр HTML-отчёта внутри приложения; ссылки на вакансии открываются в браузере. */
+@Composable
+private fun HtmlPreview(f: java.io.File, onClose: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(f.name, Modifier.weight(1f).padding(start = 12.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = onClose) { Text("Закрыть") }
+                }
+                androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
+                    android.webkit.WebView(c).apply {
+                        settings.javaScriptEnabled = false
+                        settings.builtInZoomControls = true; settings.displayZoomControls = false
+                        settings.loadWithOverviewMode = true; settings.useWideViewPort = true
+                        webViewClient = object : android.webkit.WebViewClient() {
+                            override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest): Boolean {
+                                runCatching { c.startActivity(Intent(Intent.ACTION_VIEW, r.url)) }; return true
+                            }
+                        }
+                        loadDataWithBaseURL("https://hh.ru/", f.readText(), "text/html", "utf-8", null)
+                    }
+                }, modifier = Modifier.fillMaxSize())
+            }
+        }
     }
 }
 

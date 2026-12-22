@@ -26,7 +26,8 @@ enum class ReportFormat(val title: String, val ext: String, val mime: String) {
 }
 
 object ScanExport {
-    fun export(ctx: Context, format: ReportFormat, title: String, filters: String, items: List<ScanItem>) {
+    /** Сформировать файл отчёта в cacheDir/reports. */
+    fun build(ctx: Context, format: ReportFormat, title: String, filters: String, items: List<ScanItem>): File {
         val now = System.currentTimeMillis() / 1000
         val dir = File(ctx.cacheDir, "reports").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
@@ -38,12 +39,40 @@ object ScanExport {
             ReportFormat.PDF -> pdf(f, title, filters, items, now)
         }
         FileLog.w("SCAN", "отчёт ${format.name}: ${items.size} вакансий, ${f.length()} байт")
-        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-            type = format.mime; putExtra(Intent.EXTRA_STREAM, uri); putExtra(Intent.EXTRA_SUBJECT, f.name)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }, "Отчёт: ${f.name}"))
+        return f
     }
+
+    fun uri(ctx: Context, f: File) = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+
+    /** Открыть в другом приложении (Chrome, просмотрщик PDF, Excel/Таблицы). false — подходящего приложения нет. */
+    fun open(ctx: Context, f: File, format: ReportFormat): Boolean {
+        val u = uri(ctx, f)
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(u, format.mime)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        view.clipData = android.content.ClipData.newRawUri(f.name, u)
+        return try {
+            ctx.startActivity(Intent.createChooser(view, "Открыть ${f.name}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
+        } catch (e: android.content.ActivityNotFoundException) {
+            FileLog.w("SCAN", "нет приложения для ${format.mime}"); false
+        }
+    }
+
+    fun share(ctx: Context, f: File, format: ReportFormat) {
+        val u = uri(ctx, f)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = format.mime; putExtra(Intent.EXTRA_STREAM, u); putExtra(Intent.EXTRA_SUBJECT, f.name)
+            clipData = android.content.ClipData.newRawUri(f.name, u)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        ctx.startActivity(Intent.createChooser(send, "Отчёт: ${f.name}"))
+    }
+
+    /** Записать файл туда, что пользователь выбрал в системном диалоге «Сохранить». */
+    fun saveTo(ctx: Context, f: File, target: android.net.Uri) {
+        ctx.contentResolver.openOutputStream(target)!!.use { o -> f.inputStream().use { it.copyTo(o) } }
+        FileLog.w("SCAN", "отчёт сохранён: ${f.name} → $target")
+    }
+
 
     /** PDF A4 альбомный: сводка на первой странице, затем таблица. */
     private fun pdf(f: File, title: String, filters: String, items: List<ScanItem>, now: Long) {
@@ -112,4 +141,11 @@ object ScanExport {
         f.outputStream().use(doc::writeTo)
         doc.close()
     }
+}
+
+/** Системный диалог «Сохранить как» с именем и типом файла (CreateDocument с фиксированным типом не подходит для разных форматов). */
+class CreateDocumentFor : androidx.activity.result.contract.ActivityResultContract<Pair<String, String>, android.net.Uri?>() {
+    override fun createIntent(context: Context, input: Pair<String, String>) =
+        Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(input.second).putExtra(Intent.EXTRA_TITLE, input.first)
+    override fun parseResult(resultCode: Int, intent: Intent?) = if (resultCode == android.app.Activity.RESULT_OK) intent?.data else null
 }

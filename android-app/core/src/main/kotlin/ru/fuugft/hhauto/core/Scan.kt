@@ -110,6 +110,10 @@ data class ScanRun(
     val problem: String = "",
 )
 
+/** Архив: отчёт о найденных, сохранённый перед очисткой списка. Файлы лежат в filesDir/scan_archive. */
+@Serializable
+data class ScanArchive(val at: Long, val count: Int, val spec: String, val filters: String, val files: List<String>)
+
 @Serializable
 data class ScanData(
     val settings: ScanSettings = ScanSettings(),
@@ -120,6 +124,7 @@ data class ScanData(
     val dupKeys: Map<String, Long> = emptyMap(),
     /** Вакансии, убранные пользователем из списка: в следующих сканированиях не возвращаются. */
     val hidden: Set<String> = emptySet(),
+    val archives: List<ScanArchive> = emptyList(),
 ) {
     /** Начало последнего сканирования, где что-то получено: вакансии с таким firstSeen — новые. */
     val lastScanAt: Long get() = runs.lastOrNull { it.scanned > 0 }?.at ?: 0
@@ -346,7 +351,7 @@ class ScanEngine(
             val m0 = mergeItems(d, r.vacancies, s, spec, at)
             // Память о дублях и скрытых храним дольше списка (вакансия на hh.ru живёт около 30 дней), но не бесконечно.
             val memFrom = at - maxOf(s.keepDays, 60) * 86400L
-            val m = m0.copy(dupKeys = m0.dupKeys.filterValues { it >= memFrom }, hidden = m0.hidden.toList().takeLast(5000).toSet())
+            val m = m0.copy(dupKeys = m0.dupKeys.filterValues { it >= memFrom }, hidden = m0.hidden.toList().takeLast(20000).toSet())
             val items = m.items.filter { it.lastSeen >= at - s.keepDays * 86400L && !ScanFilter.isIgnored(it.vacancy, m.ignored) }
             val run = ScanRun(at, tookSec, scheduled, spec, r.requests, r.vacancies.size, good.size, items.count { it.firstSeen == at }, dropped, r.problem)
             return m.copy(items = items, runs = (d.runs + run).takeLast(300))

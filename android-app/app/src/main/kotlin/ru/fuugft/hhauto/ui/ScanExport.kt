@@ -42,6 +42,23 @@ object ScanExport {
         return f
     }
 
+    fun archiveDir(ctx: Context) = File(ctx.filesDir, "scan_archive").apply { mkdirs() }
+
+    /** Сохранить отчёт (HTML + XLSX со всеми данными) в архив перед очисткой списка. */
+    fun archive(ctx: Context, title: String, filters: String, spec: String, items: List<ScanItem>): ru.fuugft.hhauto.core.ScanArchive {
+        val now = System.currentTimeMillis() / 1000
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val dir = archiveDir(ctx)
+        val html = File(dir, "hh_scan_archive_$stamp.html").apply { writeText(ScanReport.html("$title — архив", filters, items, now)) }
+        val xlsx = File(dir, "hh_scan_archive_$stamp.xlsx").apply { writeBytes(ScanReport.xlsx("$title — архив", filters, items, now)) }
+        FileLog.w("SCAN", "архив: ${items.size} вакансий → ${html.name}, ${xlsx.name}")
+        return ru.fuugft.hhauto.core.ScanArchive(now, items.size, spec, filters, listOf(html.name, xlsx.name))
+    }
+
+    fun archiveFile(ctx: Context, name: String) = File(archiveDir(ctx), name)
+
+    fun formatOf(name: String) = ReportFormat.entries.firstOrNull { name.endsWith("." + it.ext) } ?: ReportFormat.HTML
+
     fun uri(ctx: Context, f: File) = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
 
     /** Открыть в другом приложении (Chrome, просмотрщик PDF, Excel/Таблицы). false — подходящего приложения нет. */

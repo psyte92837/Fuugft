@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -134,12 +135,8 @@ private fun Found(app: App, openSearch: () -> Unit, onCollapse: (Boolean) -> Uni
     var sortMenu by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf<String?>(null) }
     var report by remember { mutableStateOf<Pair<java.io.File, ReportFormat>?>(null) }
-    var preview by remember { mutableStateOf<java.io.File?>(null) }
-    val save = androidx.activity.compose.rememberLauncherForActivityResult(CreateDocumentFor()) { uri ->
-        val r = report
-        if (uri != null && r != null) runCatching { ScanExport.saveTo(ctx, r.first, uri) }
-            .onSuccess { app.jobs.toast("Отчёт сохранён") }.onFailure { info = "Не удалось сохранить: ${it.message}" }
-    }
+    var archiveAsk by remember { mutableStateOf(false) }
+    var hideArchived by remember { mutableStateOf(true) }
     val last = data.lastScanAt
     val list = data.items.filter {
         when (show) { Show.ALL -> true; Show.NEW -> last > 0 && it.firstSeen >= last; Show.NOT_SENT -> it.sentAt == 0L }
@@ -179,6 +176,7 @@ private fun Found(app: App, openSearch: () -> Unit, onCollapse: (Boolean) -> Uni
             Button(enabled = selected.isNotEmpty(), contentPadding = small, onClick = { send(selected) }) { Text("В отклики: ${selected.size}") }
             val next = list.filter { it.sentAt == 0L }.take(batch).map { it.vacancy.id }
             OutlinedButton(enabled = next.isNotEmpty(), contentPadding = small, onClick = { send(next) }) { Text("Следующие ${next.size} в отклики") }
+            OutlinedButton(enabled = data.items.isNotEmpty(), contentPadding = small, onClick = { archiveAsk = true }) { Text("В архив и очистить") }
             Column {
                 OutlinedButton(enabled = list.isNotEmpty(), contentPadding = small, onClick = { exportMenu = true }) { Text("Отчёт") }
                 DropdownMenu(exportMenu, { exportMenu = false }) {
@@ -212,30 +210,70 @@ private fun Found(app: App, openSearch: () -> Unit, onCollapse: (Boolean) -> Uni
             }
         }
     }
-    report?.let { (file, fmt) ->
-        AlertDialog(
-            onDismissRequest = { report = null },
-            title = { Text("Отчёт готов") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("${file.name} · ${(file.length() + 1023) / 1024} КБ", style = MaterialTheme.typography.bodySmall)
-                    if (fmt == ReportFormat.HTML) Button(onClick = { preview = file }, Modifier.fillMaxWidth()) { Text("Посмотреть") }
-                    OutlinedButton(onClick = {
-                        if (!ScanExport.open(ctx, file, fmt)) info = "На телефоне нет приложения для ${fmt.ext.uppercase()}. Сохраните файл на устройство или поделитесь им."
-                    }, Modifier.fillMaxWidth()) { Text("Открыть в…") }
-                    OutlinedButton(onClick = { save.launch(file.name to fmt.mime) }, Modifier.fillMaxWidth()) { Text("Сохранить на устройство") }
-                    OutlinedButton(onClick = { ScanExport.share(ctx, file, fmt) }, Modifier.fillMaxWidth()) { Text("Поделиться") }
+    report?.let { (file, fmt) -> ReportDialog(app, file, fmt, "Отчёт готов") { report = null } }
+    if (archiveAsk) AlertDialog(
+        onDismissRequest = { archiveAsk = false },
+        title = { Text("В архив и очистить?") },
+        text = {
+            Column {
+                Text("Все найденные (${data.items.size}) сохранятся в отчёт (HTML и Excel со всеми данными) в «Журнал» → «Архив», затем список очистится.")
+                Row(Modifier.fillMaxWidth().clickable { hideArchived = !hideArchived }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(hideArchived, { hideArchived = it }); Text("Не показывать эти вакансии в следующих сканированиях")
                 }
-            },
-            confirmButton = { TextButton(onClick = { report = null }) { Text("Закрыть") } },
-        )
-    }
-    preview?.let { f -> HtmlPreview(f) { preview = null } }
+            }
+        },
+        confirmButton = { TextButton(onClick = {
+            archiveAsk = false
+            val d = app.scan.data.value
+            val s = d.settings
+            runCatching {
+                val spec = app.scan.spec(s.specId)?.name ?: ""
+                val items = d.items.sortedByDescending { it.vacancy.publishedAt ?: 0 }
+                ScanExport.archive(ctx, "Вакансии hh.ru: $spec", ScanFilter.describe(s), spec, items)
+            }.onSuccess { a ->
+                val ids = d.items.map { it.vacancy.id }
+                app.scan.update { it.copy(items = emptyList(), archives = it.archives + a, hidden = if (hideArchived) it.hidden + ids else it.hidden) }
+                selected = emptySet()
+                info = "В архиве: ${a.count} вакансий (${a.files.joinToString()}). Список очищен. Архив — во вкладке «Журнал» сканера."
+            }.onFailure { info = "Не удалось сохранить архив, список не очищен: ${it.message}" }
+        }) { Text("В архив и очистить") } },
+        dismissButton = { TextButton(onClick = { archiveAsk = false }) { Text("Отмена") } },
+    )
     info?.let { t ->
         AlertDialog(onDismissRequest = { info = null }, text = { Text(t) },
             confirmButton = { TextButton(onClick = { info = null; if (t.startsWith("В список")) openSearch() }) { Text(if (t.startsWith("В список")) "К откликам" else "OK") } },
             dismissButton = { if (t.startsWith("В список")) TextButton(onClick = { info = null }) { Text("Остаться") } })
     }
+}
+
+/** Действия с файлом отчёта: посмотреть (HTML), открыть в другом приложении, сохранить на устройство, поделиться. */
+@Composable
+private fun ReportDialog(app: App, file: java.io.File, fmt: ReportFormat, title: String, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var preview by remember { mutableStateOf(false) }
+    var info by remember { mutableStateOf<String?>(null) }
+    val save = androidx.activity.compose.rememberLauncherForActivityResult(CreateDocumentFor()) { uri ->
+        if (uri != null) runCatching { ScanExport.saveTo(ctx, file, uri) }
+            .onSuccess { app.jobs.toast("Файл сохранён") }.onFailure { info = "Не удалось сохранить: ${it.message}" }
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("${file.name} · ${(file.length() + 1023) / 1024} КБ", style = MaterialTheme.typography.bodySmall)
+                if (fmt == ReportFormat.HTML) Button(onClick = { preview = true }, Modifier.fillMaxWidth()) { Text("Посмотреть") }
+                OutlinedButton(onClick = {
+                    if (!ScanExport.open(ctx, file, fmt)) info = "На телефоне нет приложения для ${fmt.ext.uppercase()}. Сохраните файл на устройство или поделитесь им."
+                }, Modifier.fillMaxWidth()) { Text("Открыть в…") }
+                OutlinedButton(onClick = { save.launch(file.name to fmt.mime) }, Modifier.fillMaxWidth()) { Text("Сохранить на устройство") }
+                OutlinedButton(onClick = { ScanExport.share(ctx, file, fmt) }, Modifier.fillMaxWidth()) { Text("Поделиться") }
+                info?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Закрыть") } },
+    )
+    if (preview) HtmlPreview(file) { preview = false }
 }
 
 /** Просмотр HTML-отчёта внутри приложения; ссылки на вакансии открываются в браузере. */
@@ -322,7 +360,40 @@ private fun age(pub: Long?): String {
 @Composable
 private fun Runs(app: App, runs: List<ScanRun>) {
     val ctx = LocalContext.current
+    val archives by remember { app.scan.data }.collectAsStateWithLifecycle()
+    var open by remember { mutableStateOf<java.io.File?>(null) }
+    var deleteAsk by remember { mutableStateOf<ru.fuugft.hhauto.core.ScanArchive?>(null) }
+    open?.let { f -> ReportDialog(app, f, ScanExport.formatOf(f.name), "Архив") { open = null } }
+    deleteAsk?.let { a ->
+        AlertDialog(onDismissRequest = { deleteAsk = null }, text = { Text("Удалить архив от ${time(a.at)} (${a.count} вакансий) вместе с файлами?") },
+            confirmButton = { TextButton(onClick = {
+                a.files.forEach { ScanExport.archiveFile(ctx, it).delete() }
+                app.scan.update { d -> d.copy(archives = d.archives - a) }
+                deleteAsk = null
+            }) { Text("Удалить") } },
+            dismissButton = { TextButton(onClick = { deleteAsk = null }) { Text("Отмена") } })
+    }
     Column(Modifier.fillMaxSize()) {
+        val arch = archives.archives
+        if (arch.isNotEmpty()) {
+            Text("Архив (${arch.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 12.dp, top = 8.dp))
+            arch.reversed().forEach { a ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                        Text("${time(a.at)} · ${a.count} вакансий", style = MaterialTheme.typography.bodyMedium)
+                        Text(listOf(a.spec, a.filters).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    a.files.forEach { name ->
+                        val f = ScanExport.archiveFile(ctx, name)
+                        TextButton(enabled = f.exists(), onClick = { open = f }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
+                            Text(ScanExport.formatOf(name).ext.uppercase())
+                        }
+                    }
+                    IconButton(onClick = { deleteAsk = a }, modifier = Modifier.width(36.dp)) { Icon(androidx.compose.material.icons.Icons.Filled.Delete, "Удалить") }
+                }
+            }
+            HorizontalDivider()
+        }
         Row(Modifier.padding(horizontal = 8.dp)) {
             TextButton(onClick = { shareLogs(ctx) }) { Text("Выгрузить логи") }
             TextButton(enabled = runs.isNotEmpty(), onClick = { app.scan.update { it.copy(runs = emptyList()) } }) { Text("Очистить журнал") }

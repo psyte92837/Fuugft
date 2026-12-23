@@ -216,12 +216,20 @@ class ApplyController(
             if (captcha != null) put("captcha", buildJsonObject { put("key", captcha.key); put("text", captcha.text); put("state", captcha.state) })
         }
         web.evaluateJavascript(directScript + "\n;window.hhApplyDirect($opts); void 0;", null)
-        val o = withTimeoutOrNull(40_000) { result.await() }
-            ?: ApplyOutcome("UNKNOWN", detail = "нет ответа hh.ru за 40 с", url = web.url ?: "")
+        var o = withTimeoutOrNull(40_000) { result.await() }
+        if (o == null) {
+            // Не идём к следующей вакансии, пока не ясно, ушёл ли этот отклик: ждём тот же ответ ещё до 3 минут.
+            FileLog.w("APPLY", "нет ответа hh.ru за 40 с — жду тот же ответ ещё до 3 мин (браузер: ${web.url})")
+            web.resumeTimers(); web.onResume()
+            o = withTimeoutOrNull(180_000) { result.await() }?.also { FileLog.w("APPLY", "ответ пришёл с задержкой: ${it.status}") }
+        }
+        o = o ?: ApplyOutcome("UNKNOWN", detail = NO_ANSWER, url = web.url ?: "")
         pending = null
         waitingFor = null
         return o
     }
+
+    companion object { const val NO_ANSWER = "нет ответа hh.ru за 3 мин 40 с" }
 
     /** Немедленно прервать сценарий на странице (кнопка «Стоп»). */
     fun abort() {

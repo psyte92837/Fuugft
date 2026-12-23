@@ -71,6 +71,9 @@ class MainActivity : ComponentActivity() {
 
     companion object { const val EXTRA_TAB = "open_tab"; const val EXTRA_URL = "open_url" }
 
+    override fun onStart() { super.onStart(); ru.fuugft.hhauto.data.FileLog.w("APP", "приложение на экране") }
+    override fun onStop() { super.onStop(); ru.fuugft.hhauto.data.FileLog.w("APP", "приложение свёрнуто или экран погашен") }
+
     override fun onDestroy() {
         val app = application as App
         app.loader.detach()

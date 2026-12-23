@@ -186,6 +186,9 @@ class Actions(private val app: App) {
                     captcha = answer?.takeIf { it.vacancyId == v.id })
                 outcome = o
                 FileLog.w("APPLY", "результат ${o.status} (HTTP ${o.http}): ${o.detail}")
+                if (o.status == "UNKNOWN" && o.detail == ru.fuugft.hhauto.web.ApplyController.NO_ANSWER)
+                    // Не ошибка вакансии: молчит hh.ru или сеть. Вакансию не отмечаем обработанной (если ответ придёт позже — статус исправится сам).
+                    throw StopException("hh.ru не отвечает почти 4 минуты (сеть или телефон приостановил приложение) — остановлено, чтобы не копить ошибки. Необработанные вакансии остались отмеченными, нажмите «Откликнуться», чтобы продолжить. Отправлено: $sent.")
                 if (o.status == "LIMIT") throw StopException("hh.ru: исчерпан дневной лимит откликов. Продолжите завтра — необработанные вакансии останутся отмеченными. Отправлено: $sent.")
                 if (o.snapshot.isNotBlank()) FileLog.w("SNAPSHOT", o.snapshot)
                 o.toStatus() to listOf(o.detail, if (o.dataQa.isNotEmpty()) "data-qa: " + o.dataQa.take(20).joinToString() else "")

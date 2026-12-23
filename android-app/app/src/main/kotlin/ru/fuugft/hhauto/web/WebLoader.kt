@@ -52,12 +52,25 @@ fun WebView.setupForHh(debug: Boolean, profileId: String) {
  * Невидимый WebView для чтения страниц hh.ru (выдача, вакансия, список резюме) с cookies пользователя.
  * Работает только на главном потоке; вызывать из корутины.
  */
+/**
+ * Скрытый WebView для фоновой работы. Когда приложение свёрнуто или экран погашен, окно становится невидимым,
+ * и Chromium приостанавливает невидимую страницу: запросы откликов «висят», пока приложение не откроют
+ * (лог 23.12 17:04–17:08: пять ответов hh.ru пришли разом в момент открытия приложения).
+ * Наш скрытый WebView и так никогда не виден пользователю — сообщаем ему, что окно видимо, чтобы работа шла и в фоне.
+ */
+class KeepAliveWebView(context: Context) : WebView(context) {
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(android.view.View.VISIBLE)
+        if (visibility != android.view.View.VISIBLE) { resumeTimers(); onResume() }
+    }
+}
+
 class WebLoader(private val context: Context, private val debug: Boolean, private val profileId: () -> String) {
     private var web: WebView? = null
     private var prevUrl: String? = null
     private var activity: java.lang.ref.WeakReference<android.app.Activity>? = null
 
-    private fun ensure(): WebView = web ?: WebView(context.applicationContext).also {
+    private fun ensure(): WebView = web ?: KeepAliveWebView(context.applicationContext).also {
         it.setupForHh(debug, profileId())
         it.settings.loadsImagesAutomatically = false
         // Скрытый браузер не виден, и по умолчанию система понижает приоритет его процесса —

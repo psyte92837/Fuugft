@@ -74,7 +74,7 @@ private enum class Show(val title: String) { ALL("Все"), NEW("Новые"), N
 private enum class Sort(val title: String) { DATE("Сначала свежие"), RESPONSES("Меньше откликов"), SALARY("Выше зарплата") }
 
 private val dt = SimpleDateFormat("dd.MM HH:mm", Locale.US)
-private fun time(sec: Long) = dt.format(Date(sec * 1000))
+internal fun time(sec: Long) = dt.format(Date(sec * 1000))
 
 @Composable
 fun ScanScreen(app: App, openSearch: () -> Unit) {
@@ -248,7 +248,7 @@ private fun Found(app: App, openSearch: () -> Unit, onCollapse: (Boolean) -> Uni
 
 /** Действия с файлом отчёта: посмотреть (HTML), открыть в другом приложении, сохранить на устройство, поделиться. */
 @Composable
-private fun ReportDialog(app: App, file: java.io.File, fmt: ReportFormat, title: String, onClose: () -> Unit) {
+internal fun ReportDialog(app: App, file: java.io.File, fmt: ReportFormat, title: String, onClose: () -> Unit) {
     val ctx = LocalContext.current
     var preview by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf<String?>(null) }
@@ -351,7 +351,7 @@ private fun ScanRow(app: App, item: ScanItem, isNew: Boolean, checked: Boolean, 
     )
 }
 
-private fun age(pub: Long?): String {
+internal fun age(pub: Long?): String {
     pub ?: return ""
     val h = (System.currentTimeMillis() / 1000 - pub) / 3600
     return when { h < 1 -> "только что"; h < 24 -> "$h ч назад"; else -> "${h / 24} дн. назад" }
@@ -414,7 +414,7 @@ private fun Runs(app: App, runs: List<ScanRun>) {
 }
 
 private val AREAS = listOf("113" to "Россия", "1" to "Москва", "2" to "Санкт-Петербург", "16" to "Беларусь", "40" to "Казахстан", "" to "Все страны")
-private val INTERVALS = listOf(1 to "каждый час", 3 to "каждые 3 ч", 6 to "каждые 6 ч", 12 to "каждые 12 ч", 24 to "раз в день")
+internal val INTERVALS = listOf(1 to "каждый час", 3 to "каждые 3 ч", 6 to "каждые 6 ч", 12 to "каждые 12 ч", 24 to "раз в день")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -548,25 +548,25 @@ private fun ScanSettingsView(app: App) {
 
 private fun <T> Set<T>.toggle(x: T) = if (x in this) this - x else this + x
 
-@Composable private fun Head(t: String) = Text(t, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
-@Composable private fun Hint(t: String) = Text(t, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+@Composable internal fun Head(t: String) = Text(t, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
+@Composable internal fun Hint(t: String) = Text(t, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
+internal fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onChange(!value) }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f)); Spacer(Modifier.width(8.dp)); Switch(value, onChange)
     }
 }
 
 @Composable
-private fun Num(label: String, value: Int, modifier: Modifier = Modifier.fillMaxWidth(), onChange: (Int) -> Unit) {
+internal fun Num(label: String, value: Int, modifier: Modifier = Modifier.fillMaxWidth(), onChange: (Int) -> Unit) {
     var text by remember(value) { mutableStateOf(value.toString()) }
     OutlinedTextField(text, { t -> text = t.filter(Char::isDigit).take(9); text.toIntOrNull()?.let(onChange) },
         label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = modifier.padding(vertical = 3.dp))
 }
 
 @Composable
-private fun Txt(label: String, value: String, onChange: (String) -> Unit) {
+internal fun Txt(label: String, value: String, onChange: (String) -> Unit) {
     var text by remember { mutableStateOf(value) }
     OutlinedTextField(text, { t -> text = t; onChange(t) }, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp))
 }

@@ -16,6 +16,9 @@ class App : Application() {
     val loader: WebLoader by lazy { WebLoader(this, BuildConfig.DEBUG) { profiles.activeId } }
     /** Отдельный скрытый браузер сканера: не мешает откликам, которые идут в loader. Тот же вход (профиль WebView). */
     val scanLoader: WebLoader by lazy { WebLoader(this, BuildConfig.DEBUG) { profiles.activeId } }
+    /** Скрытый браузер мониторинга Threads (тот же профиль WebView — вход в Threads общий с вкладкой «Поиск»). */
+    val threadsLoader: WebLoader by lazy { WebLoader(this, BuildConfig.DEBUG) { profiles.activeId } }
+    val threads: ru.fuugft.hhauto.data.ThreadsStore by lazy { ru.fuugft.hhauto.data.ThreadsStore(this) }
     val actions: Actions by lazy { Actions(this) }
     val browser: Browser by lazy { Browser(this, BuildConfig.DEBUG) { profiles.activeId } }
     val jobs: Jobs by lazy { Jobs(this) }
@@ -42,6 +45,7 @@ class App : Application() {
         actions.resetForProfile()
         loader.reset()
         scanLoader.reset()
+        threadsLoader.reset()
         browser.reset()
         return true
     }
@@ -63,5 +67,6 @@ class App : Application() {
         HhWorkService.createChannels(this)
         ru.fuugft.hhauto.work.CaptchaNotifier.createChannel(this)
         ru.fuugft.hhauto.work.Scanner.createChannel(this)
+        ru.fuugft.hhauto.work.ThreadsMonitor.createChannel(this)
     }
 }

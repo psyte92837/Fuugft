@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -38,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.fuugft.hhauto.App
 
-enum class Tab(val title: String) { SEARCH("Поиск"), SCAN("Сканер"), JOURNAL("Журнал"), SETTINGS("Настройки") }
+enum class Tab(val title: String) { SEARCH("Поиск"), SCAN("Сканер"), THREADS("Threads"), JOURNAL("Журнал"), SETTINGS("Настройки") }
 
 private val HhColors = lightColorScheme(primary = Color(0xFFD6001C), secondary = Color(0xFF0070FF))
 
@@ -49,6 +50,7 @@ class MainActivity : ComponentActivity() {
         val app = application as App
         app.loader.attach(this)
         app.scanLoader.attach(this)
+        app.threadsLoader.attach(this)
         app.browser.attach(this)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -78,6 +80,7 @@ class MainActivity : ComponentActivity() {
         val app = application as App
         app.loader.detach()
         app.scanLoader.detach()
+        app.threadsLoader.detach()
         app.browser.detach()
         super.onDestroy()
     }
@@ -99,8 +102,8 @@ fun Root(app: App) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t, onClick = { tab = t },
-                        icon = { Icon(when (t) { Tab.SEARCH -> Icons.Filled.Search; Tab.SCAN -> Icons.Filled.Refresh; Tab.JOURNAL -> Icons.Filled.List; Tab.SETTINGS -> Icons.Filled.Settings }, t.title) },
-                        label = { Text(t.title) },
+                        icon = { Icon(when (t) { Tab.SEARCH -> Icons.Filled.Search; Tab.SCAN -> Icons.Filled.Refresh; Tab.THREADS -> Icons.Filled.Notifications; Tab.JOURNAL -> Icons.Filled.List; Tab.SETTINGS -> Icons.Filled.Settings }, t.title) },
+                        label = { Text(t.title, maxLines = 1, style = androidx.compose.material3.MaterialTheme.typography.labelSmall) },
                     )
                 }
             }
@@ -119,6 +122,7 @@ fun Root(app: App) {
                 when (tab) {
                     Tab.SEARCH -> SearchScreen(app)
                     Tab.SCAN -> ScanScreen(app, openSearch = { tab = Tab.SEARCH })
+                    Tab.THREADS -> ThreadsScreen(app, openLogin = { app.openUrl.value = ru.fuugft.hhauto.work.ThreadsMonitor.LOGIN_URL; tab = Tab.SEARCH })
                     Tab.JOURNAL -> JournalScreen(app)
                     Tab.SETTINGS -> SettingsScreen(app, openSearch = { tab = Tab.SEARCH })
                 }
